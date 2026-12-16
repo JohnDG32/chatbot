@@ -27,6 +27,14 @@ export interface GenerationOptions {
   repeatPenalty?: number;
 }
 
+export interface ConfigPreset {
+  id: string;
+  name: string;
+  systemPrompt: string;
+  generationOptions: GenerationOptions;
+  builtIn?: boolean;
+}
+
 export interface ChatSession {
   id: string;
   title: string;

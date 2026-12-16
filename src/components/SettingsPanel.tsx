@@ -4,7 +4,7 @@ import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { Zap, Sun, Moon, Settings, Trash2, Globe, Download, Upload, FileText, RotateCcw } from "lucide-react";
+import { Zap, Sun, Moon, Settings, Trash2, Globe, Download, Upload, FileText, RotateCcw, Save, Trash } from "lucide-react";
 import { useTheme } from "next-themes";
 import {
   Popover,
@@ -21,7 +21,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import type { GenerationOptions } from "@/lib/chatHistory";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import type { ConfigPreset, GenerationOptions } from "@/lib/chatHistory";
 
 interface SettingsPanelProps {
   streamingMode: boolean;
@@ -42,6 +43,12 @@ interface SettingsPanelProps {
   onSessionGenerationOptionsChange: (options: GenerationOptions) => void;
   onClearSessionOverrides?: () => void;
   hasSessionOverrides?: boolean;
+  configPresets: ConfigPreset[];
+  onApplyPresetToGlobal: (preset: ConfigPreset) => void;
+  onApplyPresetToChat: (preset: ConfigPreset) => void;
+  onSaveCurrentGlobalAsPreset: (name: string) => void;
+  onSaveCurrentChatAsPreset: (name: string) => void;
+  onDeletePreset: (presetId: string) => void;
 }
 
 type NumericOptionKey = "temperature" | "topP" | "topK" | "numCtx" | "seed" | "repeatPenalty";
@@ -132,10 +139,26 @@ export function SettingsPanel({
   onSessionGenerationOptionsChange,
   onClearSessionOverrides,
   hasSessionOverrides = false,
+  configPresets,
+  onApplyPresetToGlobal,
+  onApplyPresetToChat,
+  onSaveCurrentGlobalAsPreset,
+  onSaveCurrentChatAsPreset,
+  onDeletePreset,
 }: SettingsPanelProps) {
   const { theme, setTheme } = useTheme();
   const [showClearDialog, setShowClearDialog] = useState(false);
+  const [selectedPresetId, setSelectedPresetId] = useState<string>("");
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const selectedPreset = configPresets.find((p) => p.id === selectedPresetId) || null;
+
+  const promptPresetName = (suggestion: string) => {
+    const name = window.prompt("Nombre del preset:", suggestion);
+    if (!name) return null;
+    const trimmed = name.trim();
+    return trimmed || null;
+  };
 
   const handleClearHistory = () => {
     onClearHistory?.();
@@ -156,7 +179,7 @@ export function SettingsPanel({
           <Settings className="w-4 h-4" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-[440px] max-h-[80vh] overflow-y-auto bg-card/95 backdrop-blur-sm border-border/50" align="end">
+      <PopoverContent className="w-[460px] max-h-[80vh] overflow-y-auto bg-card/95 backdrop-blur-sm border-border/50" align="end">
         <div className="space-y-6">
           <div className="space-y-2">
             <h4 className="font-medium text-foreground">Configuración</h4>
@@ -166,7 +189,6 @@ export function SettingsPanel({
           </div>
 
           <div className="space-y-4">
-            {/* Interruptor de tema */}
             <div className="flex items-center justify-between">
               <div className="flex items-center space-x-2">
                 {theme === "dark" ? (
@@ -174,9 +196,7 @@ export function SettingsPanel({
                 ) : (
                   <Sun className="w-4 h-4 text-muted-foreground" />
                 )}
-                <Label htmlFor="theme-toggle" className="text-sm">
-                  Modo oscuro
-                </Label>
+                <Label htmlFor="theme-toggle" className="text-sm">Modo oscuro</Label>
               </div>
               <Switch
                 id="theme-toggle"
@@ -185,17 +205,12 @@ export function SettingsPanel({
               />
             </div>
 
-            {/* Interruptor de modo streaming */}
             <div className="flex items-center justify-between">
               <div className="flex items-center space-x-2">
                 <Zap className="w-4 h-4 text-muted-foreground" />
                 <div className="space-y-0.5">
-                  <Label htmlFor="streaming-toggle" className="text-sm">
-                    Modo streaming
-                  </Label>
-                  <p className="text-xs text-muted-foreground">
-                    Muestra la respuesta en tiempo real
-                  </p>
+                  <Label htmlFor="streaming-toggle" className="text-sm">Modo streaming</Label>
+                  <p className="text-xs text-muted-foreground">Muestra la respuesta en tiempo real</p>
                 </div>
               </div>
               <Switch
@@ -203,6 +218,52 @@ export function SettingsPanel({
                 checked={streamingMode}
                 onCheckedChange={onStreamingModeChange}
               />
+            </div>
+
+            <div className="pt-4 border-t border-border/50 space-y-3">
+              <div className="space-y-1">
+                <h5 className="text-sm font-medium text-foreground">Presets de configuración</h5>
+                <p className="text-xs text-muted-foreground">Guarda y aplica combinaciones de prompt + parámetros (global o local).</p>
+              </div>
+              <div className="flex gap-2">
+                <Select value={selectedPresetId} onValueChange={setSelectedPresetId}>
+                  <SelectTrigger className="h-9 text-xs">
+                    <SelectValue placeholder="Selecciona un preset..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {configPresets.map((preset) => (
+                      <SelectItem key={preset.id} value={preset.id}>
+                        {preset.name}{preset.builtIn ? " (base)" : ""}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-9 px-2"
+                  disabled={!selectedPreset || selectedPreset.builtIn}
+                  onClick={() => selectedPreset && onDeletePreset(selectedPreset.id)}
+                  title="Eliminar preset personalizado"
+                >
+                  <Trash className="w-3.5 h-3.5" />
+                </Button>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <Button type="button" variant="outline" size="sm" className="text-xs" disabled={!selectedPreset} onClick={() => selectedPreset && onApplyPresetToGlobal(selectedPreset)}>
+                  Aplicar a global
+                </Button>
+                <Button type="button" variant="outline" size="sm" className="text-xs" disabled={!selectedPreset} onClick={() => selectedPreset && onApplyPresetToChat(selectedPreset)}>
+                  Aplicar a este chat
+                </Button>
+                <Button type="button" variant="secondary" size="sm" className="text-xs" onClick={() => { const name = promptPresetName("Mi preset global"); if (name) onSaveCurrentGlobalAsPreset(name); }}>
+                  <Save className="w-3.5 h-3.5 mr-1" /> Guardar global
+                </Button>
+                <Button type="button" variant="secondary" size="sm" className="text-xs" onClick={() => { const name = promptPresetName("Mi preset del chat"); if (name) onSaveCurrentChatAsPreset(name); }}>
+                  <Save className="w-3.5 h-3.5 mr-1" /> Guardar chat
+                </Button>
+              </div>
             </div>
 
             <div className="pt-4 border-t border-border/50 space-y-3">
@@ -287,7 +348,6 @@ export function SettingsPanel({
               </details>
             </div>
 
-            {/* Botones de acción */}
             {(onResetOllamaUrl || onClearHistory || onExportJson || onImportJson || onExportMarkdown) && (
               <div className="pt-4 border-t border-border/50 space-y-2">
                 {onExportJson && (
@@ -310,11 +370,7 @@ export function SettingsPanel({
                         e.target.value = "";
                       }}
                     />
-                    <Button
-                      variant="outline"
-                      className="w-full justify-start"
-                      onClick={() => fileInputRef.current?.click()}
-                    >
+                    <Button variant="outline" className="w-full justify-start" onClick={() => fileInputRef.current?.click()}>
                       <Upload className="w-4 h-4 mr-2" />
                       Importar chats (JSON)
                     </Button>
@@ -322,34 +378,21 @@ export function SettingsPanel({
                 )}
 
                 {onExportMarkdown && (
-                  <Button
-                    variant="outline"
-                    className="w-full justify-start"
-                    onClick={onExportMarkdown}
-                    disabled={!canExportMarkdown}
-                  >
+                  <Button variant="outline" className="w-full justify-start" onClick={onExportMarkdown} disabled={!canExportMarkdown}>
                     <FileText className="w-4 h-4 mr-2" />
                     Exportar chat actual (Markdown)
                   </Button>
                 )}
 
                 {onResetOllamaUrl && (
-                    <Button
-                    variant="outline"
-                    className="w-full justify-start"
-                    onClick={onResetOllamaUrl}
-                    >
+                  <Button variant="outline" className="w-full justify-start" onClick={onResetOllamaUrl}>
                     <Globe className="w-4 h-4 mr-2" />
                     Usar URL por defecto del servidor
-                    </Button>
+                  </Button>
                 )}
 
                 {onClearHistory && (
-                  <Button
-                    variant="destructive"
-                    className="w-full justify-start"
-                    onClick={() => setShowClearDialog(true)}
-                  >
+                  <Button variant="destructive" className="w-full justify-start" onClick={() => setShowClearDialog(true)}>
                     <Trash2 className="w-4 h-4 mr-2" />
                     Borrar todo el historial de chats
                   </Button>
@@ -361,7 +404,6 @@ export function SettingsPanel({
       </PopoverContent>
     </Popover>
 
-    {/* Diálogo de confirmación para borrar historial */}
     <AlertDialog open={showClearDialog} onOpenChange={setShowClearDialog}>
       <AlertDialogContent>
         <AlertDialogHeader>
@@ -374,10 +416,7 @@ export function SettingsPanel({
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Cancelar</AlertDialogCancel>
-          <AlertDialogAction
-            onClick={handleClearHistory}
-            className="bg-destructive hover:bg-destructive/90"
-          >
+          <AlertDialogAction onClick={handleClearHistory} className="bg-destructive hover:bg-destructive/90">
             Borrar todo
           </AlertDialogAction>
         </AlertDialogFooter>

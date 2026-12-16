@@ -114,6 +114,8 @@ export function ChatInterface() {
     setGlobalSystemPrompt,
     globalGenerationOptions,
     setGlobalGenerationOptions,
+    configPresets,
+    setConfigPresets,
   } = useSettings();
 
   // Load sessions on mount
@@ -365,6 +367,43 @@ export function ChatInterface() {
     }
   };
 
+
+  const handleApplyPresetToGlobal = (preset: { name: string; systemPrompt: string; generationOptions: GenerationOptions }) => {
+    setGlobalSystemPrompt(preset.systemPrompt);
+    setGlobalGenerationOptions(preset.generationOptions || {});
+    toast({ title: "Preset aplicado (global)", description: `Se aplicó "${preset.name}" a la configuración global.` });
+  };
+
+  const handleApplyPresetToChat = (preset: { name: string; systemPrompt: string; generationOptions: GenerationOptions }) => {
+    if (!currentSession) return;
+    const updated: ChatSession = {
+      ...currentSession,
+      systemPrompt: preset.systemPrompt || "",
+      generationOptions: preset.generationOptions || {},
+      updatedAt: new Date(),
+    };
+    saveSession(updated);
+    handleSessionUpdate(updated);
+    toast({ title: "Preset aplicado (chat)", description: `Se aplicó "${preset.name}" a este chat.` });
+  };
+
+  const handleSavePreset = (name: string, source: "global" | "chat") => {
+    const preset = {
+      id: `preset-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      name,
+      systemPrompt: source === "global" ? globalSystemPrompt : (currentSession?.systemPrompt ?? ""),
+      generationOptions: source === "global" ? globalGenerationOptions : (currentSession?.generationOptions ?? {}),
+    };
+    setConfigPresets((prev) => [...prev, preset]);
+    toast({ title: "Preset guardado", description: `Se guardó "${name}".` });
+  };
+
+  const handleDeletePreset = (presetId: string) => {
+    const preset = configPresets.find((p) => p.id === presetId);
+    if (!preset || preset.builtIn) return;
+    setConfigPresets((prev) => prev.filter((p) => p.id !== presetId));
+    toast({ title: "Preset eliminado", description: `Se eliminó "${preset.name}".` });
+  };
   const handleResetOllamaUrl = () => {
     const nextUrl = DEFAULT_OLLAMA_URL;
     setOllamaUrl(nextUrl);
@@ -374,7 +413,7 @@ export function ChatInterface() {
       // ignore storage errors
     }
     toast({
-      title: "Server URL Reset",
+      title: "URL del servidor restablecida",
       description: "La URL del servidor Ollama se restableció al valor por defecto.",
     });
     void fetchModels(nextUrl);
@@ -587,6 +626,12 @@ export function ChatInterface() {
                 onSessionGenerationOptionsChange={handleSessionGenerationOptionsChange}
                 onClearSessionOverrides={handleClearSessionOverrides}
                 hasSessionOverrides={!!(currentSession?.systemPrompt?.trim() || (currentSession?.generationOptions && Object.keys(currentSession.generationOptions).length > 0))}
+                configPresets={configPresets}
+                onApplyPresetToGlobal={handleApplyPresetToGlobal}
+                onApplyPresetToChat={handleApplyPresetToChat}
+                onSaveCurrentGlobalAsPreset={(name) => handleSavePreset(name, "global")}
+                onSaveCurrentChatAsPreset={(name) => handleSavePreset(name, "chat")}
+                onDeletePreset={handleDeletePreset}
                 onClearHistory={() => {
                   clearAllSessions();
                   const newSession = createNewSession(selectedModel || undefined);
