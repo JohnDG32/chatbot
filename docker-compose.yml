@@ -1,21 +1,35 @@
 services:
-  ollama:
-    image: ollama/ollama:latest
-    ports:
-      - "11434:11434"
-    volumes:
-      - ollama_data:/root/.ollama
-    restart: unless-stopped
-
+  # Modo estable (build + Nginx) -> http://IP_DE_LA_VM:8080
+  # Usa el Ollama instalado en el host (no descarga la imagen de Ollama).
   web:
     build:
       context: .
       dockerfile: Dockerfile
     ports:
       - "8080:80"
-    depends_on:
-      - ollama
+    environment:
+      # En Linux (MiniOS/Ubuntu) 172.17.0.1 es la gateway del puente docker0
+      # (el host donde corre Ollama). Sobreescribe con OLLAMA_UPSTREAM si tu red
+      # Docker usa otra IP de host.
+      - OLLAMA_UPSTREAM=http://172.17.0.1:11434
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     restart: unless-stopped
 
-volumes:
-  ollama_data:
+  # Modo desarrollo (Vite hot reload) -> http://IP_DE_LA_VM:5173
+  # Usa el Ollama instalado en el host (no descarga la imagen de Ollama).
+  dev:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    ports:
+      - "5173:5173"
+    environment:
+      - OLLAMA_PROXY_TARGET=http://172.17.0.1:11434
+      - CHOKIDAR_USEPOLLING=true
+    volumes:
+      - .:/app
+      - /app/node_modules
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
