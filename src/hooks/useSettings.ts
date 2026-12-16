@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { ConfigPreset, GenerationOptions } from "@/lib/chatHistory";
+import { DEFAULT_GENERATION_OPTIONS, DEFAULT_SYSTEM_PROMPT } from "@/lib/defaults";
 
 function readBooleanSetting(key: string, defaultValue: boolean): boolean {
   try {
@@ -91,6 +92,13 @@ const BUILT_IN_PRESETS: ConfigPreset[] = [
     generationOptions: { temperature: 0.2, topP: 0.9, repeatPenalty: 1.15 },
     builtIn: true,
   },
+  {
+    id: "builtin-espanol-preciso",
+    name: "Español preciso",
+    systemPrompt: DEFAULT_SYSTEM_PROMPT,
+    generationOptions: { ...DEFAULT_GENERATION_OPTIONS },
+    builtIn: true,
+  },
 ];
 
 function sanitizePreset(input: unknown): ConfigPreset | null {
@@ -131,11 +139,12 @@ export function useSettings() {
     readBooleanSetting("streamingMode", true)
   );
   const [globalSystemPrompt, setGlobalSystemPrompt] = useState(() =>
-    readStringSetting("globalSystemPrompt", "")
+    readStringSetting("globalSystemPrompt", DEFAULT_SYSTEM_PROMPT)
   );
-  const [globalGenerationOptions, setGlobalGenerationOptions] = useState<GenerationOptions>(() =>
-    readGenerationOptionsSetting("globalGenerationOptions")
-  );
+  const [globalGenerationOptions, setGlobalGenerationOptions] = useState<GenerationOptions>(() => {
+    const saved = readGenerationOptionsSetting("globalGenerationOptions");
+    return Object.keys(saved).length > 0 ? saved : { ...DEFAULT_GENERATION_OPTIONS };
+  });
   const [configPresets, setConfigPresets] = useState<ConfigPreset[]>(() =>
     readPresetsSetting("configPresets")
   );

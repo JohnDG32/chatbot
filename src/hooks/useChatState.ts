@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useToast } from "@/hooks/use-toast";
 import type { Message, ChatSession, GenerationOptions, MessageMetrics } from "@/lib/chatHistory";
+import { DEFAULT_GENERATION_OPTIONS, DEFAULT_SYSTEM_PROMPT } from "@/lib/defaults";
 import {
   saveSession,
   generateSessionTitle,
@@ -54,6 +55,26 @@ function getErrorMessage(error: unknown): string {
   if (error instanceof Error && error.message.trim()) return error.message;
   if (typeof error === "string" && error.trim()) return error;
   return "Unexpected error occurred.";
+}
+
+/**
+ * Red de seguridad: si el llamador no especificó ningún prompt, se usa el
+ * recomendado (español, menos alucinaciones). Si se pasó explícitamente
+ * (incluso vacío), se respeta.
+ */
+function resolveSystemPrompt(prompt?: string): string {
+  if (prompt === undefined) return DEFAULT_SYSTEM_PROMPT;
+  return prompt.trim();
+}
+
+/**
+ * Combina los parámetros de la configuración efectiva con los valores por
+ * defecto (estilo "preciso") solo para los campos que no hayan sido
+ * configurados explícitamente.
+ */
+function resolveGenerationOptions(options?: GenerationOptions): GenerationOptions {
+  if (!options) return { ...DEFAULT_GENERATION_OPTIONS };
+  return { ...DEFAULT_GENERATION_OPTIONS, ...options };
 }
 
 function buildOllamaOptions(options?: GenerationOptions): Record<string, number> | undefined {
@@ -286,7 +307,7 @@ export function useChatState({
     let assistantMessageId: string | null = null;
 
     try {
-      const effectiveSystemPrompt = systemPromptRef.current?.trim();
+      const effectiveSystemPrompt = resolveSystemPrompt(systemPromptRef.current);
       const apiMessages = [
         ...(effectiveSystemPrompt ? [{ role: "system" as const, content: effectiveSystemPrompt }] : []),
         ...requestMessages.map((msg) => ({
@@ -294,7 +315,7 @@ export function useChatState({
           content: msg.content,
         })),
       ];
-      const options = buildOllamaOptions(generationOptionsRef.current);
+      const options = buildOllamaOptions(resolveGenerationOptions(generationOptionsRef.current));
 
       const response = await fetch(`${ollamaUrl}/api/chat`, {
         method: "POST",

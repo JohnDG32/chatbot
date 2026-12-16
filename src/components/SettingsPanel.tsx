@@ -49,6 +49,7 @@ interface SettingsPanelProps {
   onSaveCurrentGlobalAsPreset: (name: string) => void;
   onSaveCurrentChatAsPreset: (name: string) => void;
   onDeletePreset: (presetId: string) => void;
+  onResetRecommendedPrompt?: () => void;
 }
 
 type NumericOptionKey = "temperature" | "topP" | "topK" | "numCtx" | "seed" | "repeatPenalty";
@@ -145,6 +146,7 @@ export function SettingsPanel({
   onSaveCurrentGlobalAsPreset,
   onSaveCurrentChatAsPreset,
   onDeletePreset,
+  onResetRecommendedPrompt,
 }: SettingsPanelProps) {
   const { theme, setTheme } = useTheme();
   const [showClearDialog, setShowClearDialog] = useState(false);
@@ -276,7 +278,22 @@ export function SettingsPanel({
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="global-system-prompt" className="text-xs text-muted-foreground">Prompt del sistema (global)</Label>
+                <div className="flex items-center justify-between">
+                  <Label htmlFor="global-system-prompt" className="text-xs text-muted-foreground">Prompt del sistema (global)</Label>
+                  {onResetRecommendedPrompt && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 px-2 text-xs"
+                      onClick={onResetRecommendedPrompt}
+                      title="Restablecer el prompt recomendado (español, menos alucinaciones)"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5 mr-1" />
+                      Restablecer prompt recomendado
+                    </Button>
+                  )}
+                </div>
                 <Textarea
                   id="global-system-prompt"
                   value={globalSystemPrompt}
@@ -284,6 +301,7 @@ export function SettingsPanel({
                   placeholder="Ej.: Eres un asistente útil. Responde de forma clara y concisa."
                   className="min-h-[84px] text-xs"
                 />
+                <p className="text-[11px] text-muted-foreground">Por defecto: responde en español, no inventa datos cuando falta contexto. Edita o vacía el prompt para cambiarlo.</p>
               </div>
 
               <details className="rounded-md border border-border/50 bg-muted/10 p-2">
@@ -294,7 +312,7 @@ export function SettingsPanel({
                     onChange={onGlobalGenerationOptionsChange}
                     idPrefix="global"
                   />
-                  <p className="text-[11px] text-muted-foreground">Deja un campo vacío para usar el valor por defecto del modelo/servidor.</p>
+                  <p className="text-[11px] text-muted-foreground">Valores por defecto: temperatura 0.3, Top P 0.9, penalización de repetición 1.1. Los campos sin definir usan estos valores.</p>
                 </div>
               </details>
             </div>

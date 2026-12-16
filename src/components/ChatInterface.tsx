@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RefreshCw } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { DEFAULT_SYSTEM_PROMPT } from "@/lib/defaults";
 import { useChatState } from "@/hooks/useChatState";
 import { useSettings } from "@/hooks/useSettings";
 import { useToast } from "@/hooks/use-toast";
@@ -37,7 +38,18 @@ interface OllamaModel {
   digest: string;
 }
 
-const DEFAULT_OLLAMA_URL = "http://localhost:11434";
+function getDefaultOllamaUrl(): string {
+  if (typeof window !== "undefined") {
+    const origin = window.location?.origin;
+    if (origin && origin !== "null") {
+      // In dev/prod served by Vite/Nginx, same origin lets the /api proxy work for other LAN devices.
+      return origin.replace(/\/+$/, "");
+    }
+  }
+  return "http://localhost:11434";
+}
+
+const DEFAULT_OLLAMA_URL = getDefaultOllamaUrl();
 
 function normalizeOllamaUrl(url: string): string {
   return url.trim().replace(/\/+$/, "");
@@ -632,6 +644,7 @@ export function ChatInterface() {
                 onSaveCurrentGlobalAsPreset={(name) => handleSavePreset(name, "global")}
                 onSaveCurrentChatAsPreset={(name) => handleSavePreset(name, "chat")}
                 onDeletePreset={handleDeletePreset}
+                onResetRecommendedPrompt={() => setGlobalSystemPrompt(DEFAULT_SYSTEM_PROMPT)}
                 onClearHistory={() => {
                   clearAllSessions();
                   const newSession = createNewSession(selectedModel || undefined);
