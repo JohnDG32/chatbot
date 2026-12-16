@@ -311,11 +311,11 @@ export function ChatInterface() {
     });
   }, [models, selectedModel]);
 
-  const handleNewChat = () => {
+  const handleNewChat = useCallback(() => {
     const newSession = createNewSession(selectedModel || undefined);
     setSessions((prev) => [newSession, ...prev]);
     setCurrentSession(newSession);
-  };
+  }, [selectedModel]);
 
   const handleSelectSession = (sessionId: string) => {
     // Recargar desde almacenamiento para obtener la versión más actualizada
@@ -574,6 +574,18 @@ export function ChatInterface() {
     (currentSession?.generationOptions && Object.keys(currentSession.generationOptions).length > 0)
   );
 
+  // Atajo de teclado: Ctrl+N / Cmd+N para nuevo chat.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        handleNewChat();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [handleNewChat]);
+
   return (
     <div className="flex h-screen bg-gradient-bg">
       <ChatHistoryNav
@@ -767,21 +779,55 @@ export function ChatInterface() {
         >
           {messages.length === 0 ? (
             <div className="flex items-center justify-center h-full">
-              <div className="text-center max-w-md mx-auto p-8">
-                <h2 className="text-2xl font-semibold text-foreground mb-4">
-                  Primeros pasos
-                </h2>
-                <ol className="text-left space-y-2 text-muted-foreground">
-                  <li>1. Revisa la conexión (URL del servidor Ollama y estado).</li>
-                  <li>2. Elige un modelo en el menú de arriba.</li>
-                  <li>3. Escribe tu primer mensaje abajo.</li>
-                </ol>
-                {modelFetchError && (
-                  <p className="mt-3 text-sm text-destructive">
-                    {modelFetchError}
+              {models.length === 0 && connectionStatus !== "checking" ? (
+                <div className="text-center max-w-md mx-auto p-8">
+                  <h2 className="text-2xl font-semibold text-foreground mb-4">
+                    Sin modelos disponibles
+                  </h2>
+                  <p className="text-muted-foreground mb-6">
+                    No se encontraron modelos en el servidor Ollama configurado.
                   </p>
-                )}
-              </div>
+                  <ol className="text-left space-y-2 text-muted-foreground">
+                    <li>
+                      1. Verifica la conexión (URL del servidor Ollama y estado).
+                    </li>
+                    <li>
+                      2. Descarga al menos un modelo,{" "}
+                      <code className="font-mono text-xs">
+                        ollama pull <span className="text-foreground">llama3</span>
+                      </code>
+                      .
+                    </li>
+                    <li>
+                      3. Haz clic en "Actualizar modelos y conexión" para
+                      recargar.
+                    </li>
+                  </ol>
+                  {modelFetchError && (
+                    <p className="mt-3 text-sm text-destructive">
+                      {modelFetchError}
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <div className="text-center max-w-md mx-auto p-8">
+                  <h2 className="text-2xl font-semibold text-foreground mb-4">
+                    Primeros pasos
+                  </h2>
+                  <ol className="text-left space-y-2 text-muted-foreground">
+                    <li>
+                      1. Revisa la conexión (URL del servidor Ollama y estado).
+                    </li>
+                    <li>2. Elige un modelo en el menú de arriba.</li>
+                    <li>3. Escribe tu primer mensaje abajo.</li>
+                  </ol>
+                  {modelFetchError && (
+                    <p className="mt-3 text-sm text-destructive">
+                      {modelFetchError}
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
           ) : (
             <div className="max-w-4xl mx-auto">

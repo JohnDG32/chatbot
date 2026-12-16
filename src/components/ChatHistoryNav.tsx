@@ -34,6 +34,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import type { ChatSession } from "@/lib/chatHistory";
+import { Search } from "lucide-react";
 
 interface ChatHistoryNavProps {
   sessions: ChatSession[];
@@ -58,8 +59,15 @@ export function ChatHistoryNav({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState("");
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
 
-  const sortedSessions = [...sessions].sort((a, b) => {
+  const query = search.trim().toLowerCase();
+
+  const filteredSessions = sessions.filter((s) =>
+    s.title.toLowerCase().includes(query)
+  );
+
+  const sortedSessions = [...filteredSessions].sort((a, b) => {
     if (a.isPinned && !b.isPinned) return -1;
     if (!a.isPinned && b.isPinned) return 1;
     return b.updatedAt.getTime() - a.updatedAt.getTime();
@@ -200,8 +208,43 @@ export function ChatHistoryNav({
           </Tooltip>
         </div>
 
+        {/* Buscador de chats */}
+        {!isCollapsed && sessions.length > 0 && (
+          <div className="p-3">
+            <div className="relative">
+              <Search className="absolute left-2.5 top-2.5 w-4 h-4 text-muted-foreground" />
+              <Input
+                placeholder="Buscar chats..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="pl-8 pr-3 h-8 text-sm border-border/50"
+              />
+            </div>
+          </div>
+        )}
+
         {/* Lista de chats */}
         <div className="flex-1 overflow-y-auto px-2">
+          {filteredSessions.length === 0 && !isCollapsed && (
+            <div className="flex flex-col items-center justify-center py-8 text-center">
+              <p className="text-sm text-muted-foreground">
+                {sessions.length === 0
+                  ? "No hay chats todavía"
+                  : `No se encontraron chats con "${search}"`}
+              </p>
+              {sessions.length === 0 && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={onNewChat}
+                  className="mt-3 h-8 px-3 text-xs"
+                >
+                  <SquarePen className="w-3 h-3 mr-1" /> Nuevo chat
+                </Button>
+              )}
+            </div>
+          )}
           {sortedSessions.map((session) => (
             <div
               key={session.id}
@@ -246,9 +289,17 @@ export function ChatHistoryNav({
                           )}
                           <MessageSquare className="w-4 h-4 text-muted-foreground flex-shrink-0" />
                           {!isCollapsed && (
-                            <span className="text-sm truncate flex-1 block overflow-hidden text-ellipsis whitespace-nowrap">
-                              {session.title}
-                            </span>
+                            <>
+                              <span className="text-sm truncate flex-1 block overflow-hidden text-ellipsis whitespace-nowrap">
+                                {session.title}
+                              </span>
+                              <span
+                                className="text-[10px] text-muted-foreground/60 whitespace-nowrap flex-shrink-0 ml-1"
+                                title={`${session.messages.length} mensaje(s)`}
+                              >
+                                {session.messages.length}
+                              </span>
+                            </>
                           )}
                         </div>
                       </button>
