@@ -1,3 +1,12 @@
+export interface MessageMetrics {
+  totalDurationMs?: number;
+  loadDurationMs?: number;
+  promptEvalCount?: number;
+  promptEvalDurationMs?: number;
+  evalCount?: number;
+  evalDurationMs?: number;
+}
+
 export interface Message {
   id: string;
   content: string;
@@ -6,6 +15,7 @@ export interface Message {
   thinking?: string;
   error?: string;
   stopped?: boolean;
+  metrics?: MessageMetrics;
 }
 
 export interface GenerationOptions {
@@ -71,12 +81,34 @@ function parseGenerationOptions(raw: unknown): GenerationOptions | undefined {
   return Object.keys(options).length > 0 ? options : undefined;
 }
 
+function parseMessageMetrics(raw: unknown): MessageMetrics | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const r = raw as Record<string, unknown>;
+  const m: MessageMetrics = {};
+  const map: Array<[keyof MessageMetrics, string[]]> = [
+    ["totalDurationMs", ["totalDurationMs", "total_duration"]],
+    ["loadDurationMs", ["loadDurationMs", "load_duration"]],
+    ["promptEvalCount", ["promptEvalCount", "prompt_eval_count"]],
+    ["promptEvalDurationMs", ["promptEvalDurationMs", "prompt_eval_duration"]],
+    ["evalCount", ["evalCount", "eval_count"]],
+    ["evalDurationMs", ["evalDurationMs", "eval_duration"]],
+  ];
+  for (const [key, keys] of map) {
+    let val: unknown;
+    for (const k of keys) { if (r[k] !== undefined) { val = r[k]; break; } }
+    const n = asFiniteNumber(val);
+    if (n !== undefined) m[key] = n;
+  }
+  return Object.keys(m).length > 0 ? m : undefined;
+}
+
 function parseMessage(raw: unknown): Message | null {
   if (!raw || typeof raw !== "object") return null;
   const record = raw as Record<string, unknown>;
   const role = record.role === "user" || record.role === "assistant" ? record.role : null;
   if (!role) return null;
 
+  const metrics = parseMessageMetrics(record.metrics);
   return {
     id: typeof record.id === "string" ? record.id : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     content: typeof record.content === "string" ? record.content : "",
@@ -85,6 +117,7 @@ function parseMessage(raw: unknown): Message | null {
     ...(typeof record.thinking === "string" ? { thinking: record.thinking } : {}),
     ...(typeof record.error === "string" ? { error: record.error } : {}),
     ...(typeof record.stopped === "boolean" ? { stopped: record.stopped } : {}),
+    ...(metrics ? { metrics } : {}),
   };
 }
 

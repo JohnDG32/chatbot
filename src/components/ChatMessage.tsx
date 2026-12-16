@@ -8,6 +8,8 @@ import remarkGfm from "remark-gfm";
 
 const LazyCodeBlock = lazy(() => import("./CodeBlock"));
 
+import type { MessageMetrics } from "@/lib/chatHistory";
+
 interface ChatMessageProps {
   message: {
     id: string;
@@ -17,12 +19,32 @@ interface ChatMessageProps {
     thinking?: string;
     error?: string;
     stopped?: boolean;
+    metrics?: MessageMetrics;
   };
   isThinkingActive?: boolean;
   canRegenerate?: boolean;
   canEdit?: boolean;
   onRegenerate?: () => void;
   onEdit?: (messageId: string, newContent: string) => void;
+}
+
+function formatDuration(ms?: number): string | null {
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return null;
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  return `${(ms / 1000).toFixed(ms >= 10000 ? 1 : 2)} s`;
+}
+
+function formatMetricNumber(value?: number): string | null {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  return Math.round(value).toLocaleString("es-ES");
+}
+
+function formatTokensPerSecond(metrics?: MessageMetrics): string | null {
+  if (!metrics || typeof metrics.evalCount !== "number" || typeof metrics.evalDurationMs !== "number") return null;
+  if (!Number.isFinite(metrics.evalCount) || !Number.isFinite(metrics.evalDurationMs) || metrics.evalDurationMs <= 0) return null;
+  const tps = metrics.evalCount / (metrics.evalDurationMs / 1000);
+  if (!Number.isFinite(tps) || tps <= 0) return null;
+  return `${tps.toFixed(tps >= 10 ? 1 : 2)} tok/s`;
 }
 
 function extractText(node: unknown): string {
@@ -251,7 +273,7 @@ export function ChatMessage({
           )}
 
           <div className="mt-2 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2 min-w-0">
+            <div className="flex items-center gap-2 min-w-0 flex-wrap">
               <span className="text-xs opacity-70 block">
                 {message.timestamp.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
               </span>
@@ -260,6 +282,15 @@ export function ChatMessage({
               )}
               {!isUser && message.error && (
                 <span className="text-[11px] opacity-70 italic">Error</span>
+              )}
+              {!isUser && (formatDuration(message.metrics?.totalDurationMs) || formatMetricNumber(message.metrics?.evalCount) || formatTokensPerSecond(message.metrics)) && (
+                <span className="text-[11px] text-muted-foreground/90 truncate" title="Métricas de generación">
+                  {[
+                    formatDuration(message.metrics?.totalDurationMs) ? `Tiempo ${formatDuration(message.metrics?.totalDurationMs)}` : null,
+                    formatMetricNumber(message.metrics?.evalCount) ? `${formatMetricNumber(message.metrics?.evalCount)} tokens` : null,
+                    formatTokensPerSecond(message.metrics),
+                  ].filter(Boolean).join(" · ")}
+                </span>
               )}
             </div>
 

@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { ChatMessage } from "./ChatMessage";
 import { ChatInput } from "./ChatInput";
 import { SettingsPanel } from "./SettingsPanel";
 import { ChatHistoryNav } from "./ChatHistoryNav";
-import { ComparePanel } from "./ComparePanel";
 import { Columns2 } from "lucide-react";
+
+const ComparePanel = lazy(() => import("./ComparePanel").then((m) => ({ default: m.ComparePanel })));
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -602,27 +603,29 @@ export function ChatInterface() {
         </div>
 
         {compareMode ? (
-          <ComparePanel
-            ollamaUrl={ollamaUrl}
-            models={models}
-            modelA={compareModelA}
-            modelB={compareModelB}
-            onModelAChange={setCompareModelA}
-            onModelBChange={setCompareModelB}
-            systemPrompt={effectiveSystemPrompt}
-            options={(() => {
-              const o = effectiveGenerationOptions;
-              const out: Record<string, number> = {};
-              if (typeof o.temperature === "number") out.temperature = o.temperature;
-              if (typeof o.topP === "number") out.top_p = o.topP;
-              if (typeof o.topK === "number") out.top_k = Math.trunc(o.topK);
-              if (typeof o.numCtx === "number") out.num_ctx = Math.trunc(o.numCtx);
-              if (typeof o.seed === "number") out.seed = Math.trunc(o.seed);
-              if (typeof o.repeatPenalty === "number") out.repeat_penalty = o.repeatPenalty;
-              return out;
-            })()}
-            onClose={() => setCompareMode(false)}
-          />
+          <Suspense fallback={<div className="flex-1 flex items-center justify-center text-sm text-muted-foreground">Cargando comparación...</div>}>
+            <ComparePanel
+              ollamaUrl={ollamaUrl}
+              models={models}
+              modelA={compareModelA}
+              modelB={compareModelB}
+              onModelAChange={setCompareModelA}
+              onModelBChange={setCompareModelB}
+              systemPrompt={effectiveSystemPrompt}
+              options={(() => {
+                const o = effectiveGenerationOptions;
+                const out: Record<string, number> = {};
+                if (typeof o.temperature === "number") out.temperature = o.temperature;
+                if (typeof o.topP === "number") out.top_p = o.topP;
+                if (typeof o.topK === "number") out.top_k = Math.trunc(o.topK);
+                if (typeof o.numCtx === "number") out.num_ctx = Math.trunc(o.numCtx);
+                if (typeof o.seed === "number") out.seed = Math.trunc(o.seed);
+                if (typeof o.repeatPenalty === "number") out.repeat_penalty = o.repeatPenalty;
+                return out;
+              })()}
+              onClose={() => setCompareMode(false)}
+            />
+          </Suspense>
         ) : (
         <>
         {/* Mensajes */}

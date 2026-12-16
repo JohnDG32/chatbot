@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useToast } from "@/hooks/use-toast";
-import type { Message, ChatSession, GenerationOptions } from "@/lib/chatHistory";
+import type { Message, ChatSession, GenerationOptions, MessageMetrics } from "@/lib/chatHistory";
 import {
   saveSession,
   generateSessionTitle,
@@ -66,6 +66,30 @@ function buildOllamaOptions(options?: GenerationOptions): Record<string, number>
   if (typeof options.seed === "number") out.seed = Math.trunc(options.seed);
   if (typeof options.repeatPenalty === "number") out.repeat_penalty = options.repeatPenalty;
   return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function nsToMs(value: unknown): number | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return undefined;
+  return Math.round((value / 1_000_000) * 10) / 10;
+}
+
+function parseOllamaMetrics(data: unknown): MessageMetrics | undefined {
+  if (!data || typeof data !== "object") return undefined;
+  const r = data as Record<string, unknown>;
+  const metrics: MessageMetrics = {};
+  const totalDurationMs = nsToMs(r.total_duration);
+  const loadDurationMs = nsToMs(r.load_duration);
+  const promptEvalDurationMs = nsToMs(r.prompt_eval_duration);
+  const evalDurationMs = nsToMs(r.eval_duration);
+  const promptEvalCount = typeof r.prompt_eval_count === "number" && Number.isFinite(r.prompt_eval_count) ? r.prompt_eval_count : undefined;
+  const evalCount = typeof r.eval_count === "number" && Number.isFinite(r.eval_count) ? r.eval_count : undefined;
+  if (totalDurationMs !== undefined) metrics.totalDurationMs = totalDurationMs;
+  if (loadDurationMs !== undefined) metrics.loadDurationMs = loadDurationMs;
+  if (promptEvalDurationMs !== undefined) metrics.promptEvalDurationMs = promptEvalDurationMs;
+  if (evalDurationMs !== undefined) metrics.evalDurationMs = evalDurationMs;
+  if (promptEvalCount !== undefined) metrics.promptEvalCount = promptEvalCount;
+  if (evalCount !== undefined) metrics.evalCount = evalCount;
+  return Object.keys(metrics).length > 0 ? metrics : undefined;
 }
 
 export function useChatState({
@@ -316,6 +340,8 @@ export function useChatState({
         let streamError: string | null = null;
         const decoder = new TextDecoder();
 
+        let latestMetrics: MessageMetrics | undefined;
+
         const processLine = (line: string) => {
           if (!line.trim() || !isRequestActive() || !assistantMessageId) return;
           let data: unknown;
@@ -357,6 +383,12 @@ export function useChatState({
             hasUpdate = true;
           }
 
+          const maybeMetrics = parseOllamaMetrics(record);
+          if (maybeMetrics) {
+            latestMetrics = { ...(latestMetrics || {}), ...maybeMetrics };
+            hasUpdate = true;
+          }
+
           if (hasUpdate) {
             setMessages((prev) =>
               prev.map((msg) =>
@@ -365,6 +397,7 @@ export function useChatState({
                       ...msg,
                       content: fullContent,
                       ...(thinkingMode && { thinking: fullThinking }),
+                      ...(latestMetrics ? { metrics: latestMetrics } : {}),
                     }
                   : msg
               )
@@ -396,6 +429,14 @@ export function useChatState({
         if (streamError) {
           throw new Error(streamError);
         }
+
+        if (latestMetrics && isRequestActive() && assistantMessageId) {
+          setMessages((prev) =>
+            prev.map((msg) =>
+              msg.id === assistantMessageId ? { ...msg, metrics: latestMetrics } : msg
+            )
+          );
+        }
       } else {
         // Modo sin streaming: esperar la respuesta completa
         const responseData = await response.json();
@@ -405,6 +446,7 @@ export function useChatState({
           throw new Error(responseData.error);
         }
 
+        const metrics = parseOllamaMetrics(responseData);
         const assistantMessage: Message = {
           id: (Date.now() + 1).toString(),
           content: responseData.message?.content || responseData.response || "",
@@ -415,6 +457,7 @@ export function useChatState({
             responseData.message.thinking && {
               thinking: responseData.message.thinking,
             }),
+          ...(metrics ? { metrics } : {}),
         };
 
         setMessages((prev) => [...prev, assistantMessage]);
