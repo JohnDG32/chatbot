@@ -102,7 +102,7 @@ export function ChatHistoryNav({
           isCollapsed ? "w-16" : "w-80"
         )}
       >
-        {/* Header */}
+        {/* Encabezado */}
         <div className="p-4 border-b border-border/50 flex items-center justify-between gap-2">
           {!isCollapsed ? (
             <div className="flex items-center gap-3">
@@ -155,7 +155,7 @@ export function ChatHistoryNav({
                 </button>
               </TooltipTrigger>
               <TooltipContent side="right" className="z-[100]">
-                <p>Open navbar</p>
+                <p>Abrir barra lateral</p>
               </TooltipContent>
             </Tooltip>
           )}
@@ -172,13 +172,13 @@ export function ChatHistoryNav({
                 </Button>
               </TooltipTrigger>
               <TooltipContent side="right" className="z-[100]">
-                <p>Collapse sidebar</p>
+                <p>Contraer barra lateral</p>
               </TooltipContent>
             </Tooltip>
           )}
         </div>
 
-        {/* New Chat Button */}
+        {/* Botón de nuevo chat */}
         <div className="p-3">
           <Tooltip>
             <TooltipTrigger asChild>
@@ -191,16 +191,16 @@ export function ChatHistoryNav({
                 )}
               >
                 <SquarePen className="w-4 h-4" />
-                {!isCollapsed && <span className="ml-2 text-sm">New Chat</span>}
+                {!isCollapsed && <span className="ml-2 text-sm">Nuevo chat</span>}
               </Button>
             </TooltipTrigger>
             <TooltipContent side="right" className="z-[100]">
-              <p>Start a new chat</p>
+              <p>Iniciar un chat nuevo</p>
             </TooltipContent>
           </Tooltip>
         </div>
 
-        {/* Chat List */}
+        {/* Lista de chats */}
         <div className="flex-1 overflow-y-auto px-2">
           {sortedSessions.map((session) => (
             <div
@@ -281,7 +281,7 @@ export function ChatHistoryNav({
                           onClick={() => handleStartEdit(session)}
                         >
                           <Pencil className="w-4 h-4 mr-2" />
-                          Rename
+                          Renombrar
                         </DropdownMenuItem>
                         <DropdownMenuItem
                           onClick={() => onTogglePin(session.id)}
@@ -289,12 +289,12 @@ export function ChatHistoryNav({
                           {session.isPinned ? (
                             <>
                               <PinOff className="w-4 h-4 mr-2" />
-                              Unpin
+                              Desfijar
                             </>
                           ) : (
                             <>
                               <Pin className="w-4 h-4 mr-2" />
-                              Pin
+                              Fijar
                             </>
                           )}
                         </DropdownMenuItem>
@@ -303,7 +303,7 @@ export function ChatHistoryNav({
                           className="text-destructive hover:bg-destructive/10 hover:text-destructive focus:text-destructive"
                         >
                           <Trash2 className="w-4 h-4 mr-2" />
-                          Delete
+                          Eliminar
                         </DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>
@@ -315,26 +315,26 @@ export function ChatHistoryNav({
         </div>
       </div>
 
-      {/* Delete Confirmation Dialog */}
+      {/* Diálogo de confirmación de eliminación */}
       <AlertDialog
         open={deleteConfirmId !== null}
         onOpenChange={(open) => !open && setDeleteConfirmId(null)}
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete Chat</AlertDialogTitle>
+            <AlertDialogTitle>Eliminar chat</AlertDialogTitle>
             <AlertDialogDescription>
-              Are you sure you want to delete this chat? This action cannot be
-              undone.
+              ¿Seguro que quieres eliminar este chat? Esta acción no se puede
+              deshacer.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
             <AlertDialogAction
               onClick={handleConfirmDelete}
               className="bg-destructive hover:bg-destructive/90"
             >
-              Delete
+              Eliminar
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

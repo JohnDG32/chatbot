@@ -1,17 +1,19 @@
-import { useState, useEffect } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ChatMessage } from "./ChatMessage";
 import { ChatInput } from "./ChatInput";
 import { SettingsPanel } from "./SettingsPanel";
 import { ChatHistoryNav } from "./ChatHistoryNav";
+import { ComparePanel } from "./ComparePanel";
+import { Columns2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Trash2, MessageSquare, RefreshCw } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useChatState } from "@/hooks/useChatState";
 import { useSettings } from "@/hooks/useSettings";
 import { useToast } from "@/hooks/use-toast";
-import type { ChatSession } from "@/lib/chatHistory";
+import type { ChatSession, GenerationOptions } from "@/lib/chatHistory";
 import {
   getAllSessions,
   createNewSession,
@@ -19,6 +21,12 @@ import {
   updateSessionTitle,
   togglePinSession,
   clearAllSessions,
+  exportSessionsAsJson,
+  exportSessionAsMarkdown,
+  importSessionsFromJson,
+  mergeImportedSessions,
+  saveAllSessions,
+  saveSession,
 } from "@/lib/chatHistory";
 
 interface OllamaModel {
@@ -30,32 +38,82 @@ interface OllamaModel {
 
 const DEFAULT_OLLAMA_URL = "http://localhost:11434";
 
+function normalizeOllamaUrl(url: string): string {
+  return url.trim().replace(/\/+$/, "");
+}
+
+function isValidHttpUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function downloadTextFile(filename: string, content: string, mimeType: string) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+function sanitizeFilename(name: string): string {
+  const cleaned = name
+    .replace(/[<>:"/\\|?*]+/g, "_")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 60);
+  return cleaned || "chat";
+}
+
 export function ChatInterface() {
-  const [selectedModel, setSelectedModel] = useState("");
-  const [ollamaUrl, setOllamaUrl] = useState(DEFAULT_OLLAMA_URL);
+  const [selectedModel, setSelectedModel] = useState(() => {
+    try {
+      return localStorage.getItem("selectedModel") || "";
+    } catch {
+      return "";
+    }
+  });
+  const [ollamaUrl, setOllamaUrl] = useState(() => {
+    try {
+      const saved = localStorage.getItem("ollamaUrl");
+      return saved ? normalizeOllamaUrl(saved) || DEFAULT_OLLAMA_URL : DEFAULT_OLLAMA_URL;
+    } catch {
+      return DEFAULT_OLLAMA_URL;
+    }
+  });
   const [models, setModels] = useState<OllamaModel[]>([]);
   const [isLoadingModels, setIsLoadingModels] = useState(false);
+  const [modelFetchError, setModelFetchError] = useState<string | null>(null);
+  const [connectionStatus, setConnectionStatus] = useState<"checking" | "connected" | "disconnected">("checking");
+  const [connectionLatencyMs, setConnectionLatencyMs] = useState<number | null>(null);
+  const [lastCheckedAt, setLastCheckedAt] = useState<Date | null>(null);
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [currentSession, setCurrentSession] = useState<ChatSession | null>(
     null
   );
+  const [compareMode, setCompareMode] = useState(false);
+  const [compareModelA, setCompareModelA] = useState("");
+  const [compareModelB, setCompareModelB] = useState("");
   const { toast } = useToast();
+  const modelsRequestIdRef = useRef(0);
 
-  // Load saved model and URL from localStorage on mount
-  useEffect(() => {
-    const savedModel = localStorage.getItem('selectedModel');
-    if (savedModel) {
-      setSelectedModel(savedModel);
-    }
-
-    const savedUrl = localStorage.getItem('ollamaUrl');
-    if (savedUrl) {
-      setOllamaUrl(savedUrl);
-    }
-  }, []);
-
-  const { thinkingMode, setThinkingMode, streamingMode, setStreamingMode } =
-    useSettings();
+  const {
+    thinkingMode,
+    setThinkingMode,
+    streamingMode,
+    setStreamingMode,
+    globalSystemPrompt,
+    setGlobalSystemPrompt,
+    globalGenerationOptions,
+    setGlobalGenerationOptions,
+  } = useSettings();
 
   // Load sessions on mount
   useEffect(() => {
@@ -66,99 +124,193 @@ export function ChatInterface() {
     if (loadedSessions.length > 0) {
       setCurrentSession(loadedSessions[0]);
     } else {
-      const newSession = createNewSession(selectedModel);
+      const newSession = createNewSession();
       setCurrentSession(newSession);
       setSessions([newSession]);
     }
   }, []);
 
   const handleSessionUpdate = (updatedSession: ChatSession) => {
-    setSessions((prev) =>
-      prev.map((s) => (s.id === updatedSession.id ? updatedSession : s))
-    );
-    setCurrentSession(updatedSession);
+    // Defensive guard: ignore late updates from a previously active session.
+    setCurrentSession((prev) => {
+      if (prev?.id !== updatedSession.id) return prev;
+      return updatedSession;
+    });
+    setSessions((prev) => {
+      if (!prev.some((s) => s.id === updatedSession.id)) return prev;
+      return prev.map((s) => (s.id === updatedSession.id ? updatedSession : s));
+    });
+  };
+
+  const effectiveSystemPrompt = (currentSession?.systemPrompt?.trim()
+    ? currentSession.systemPrompt
+    : globalSystemPrompt
+  ).trim();
+
+  const effectiveGenerationOptions: GenerationOptions = {
+    ...globalGenerationOptions,
+    ...(currentSession?.generationOptions || {}),
   };
 
   const {
     messages,
     isLoading,
     messagesEndRef,
-    clearChat,
+    messagesContainerRef,
+    handleMessagesScroll,
     stopGeneration,
     sendMessage,
+    regenerateLastResponse,
+    editMessageAndResend,
   } = useChatState({
     ollamaUrl,
     selectedModel,
     thinkingMode,
     streamingMode,
+    systemPrompt: effectiveSystemPrompt,
+    generationOptions: effectiveGenerationOptions,
     currentSession,
     onSessionUpdate: handleSessionUpdate,
   });
 
-  const fetchModels = async () => {
+  const fetchModels = useCallback(async (urlToFetch: string) => {
+    const normalizedUrl = normalizeOllamaUrl(urlToFetch);
+    if (!normalizedUrl) {
+      setModelFetchError("La URL del servidor Ollama es obligatoria.");
+      setModels([]);
+      setConnectionStatus("disconnected");
+      setConnectionLatencyMs(null);
+      return false;
+    }
+    if (!isValidHttpUrl(normalizedUrl)) {
+      setModelFetchError("Enter a valid http(s) URL (for example, http://localhost:11434).");
+      setModels([]);
+      setConnectionStatus("disconnected");
+      setConnectionLatencyMs(null);
+      return false;
+    }
+
+    const requestId = ++modelsRequestIdRef.current;
     setIsLoadingModels(true);
+    setModelFetchError(null);
+    setConnectionStatus("checking");
+    const startedAt = performance.now();
     try {
-      const response = await fetch(`${ollamaUrl}/api/tags`);
+      const response = await fetch(`${normalizedUrl}/api/tags`);
+      const latency = Math.round(performance.now() - startedAt);
       if (!response.ok) {
-        throw new Error(`Failed to fetch models: ${response.statusText}`);
+        throw new Error(`No se pudieron obtener los modelos: ${response.statusText}`);
       }
       const data = await response.json();
-      const fetchedModels = data.models || [];
-      setModels(fetchedModels);
+      const fetchedModels = Array.isArray(data.models) ? data.models : [];
+      if (requestId !== modelsRequestIdRef.current) return false;
 
-      // Save successful URL to localStorage
-      localStorage.setItem('ollamaUrl', ollamaUrl);
+      setModels(fetchedModels);
+      setModelFetchError(null);
+      setConnectionStatus("connected");
+      setConnectionLatencyMs(latency);
+      setLastCheckedAt(new Date());
+
+      // Save successful URL to localStorage (normalized)
+      localStorage.setItem("ollamaUrl", normalizedUrl);
+      setOllamaUrl((prev) => (prev === normalizedUrl ? prev : normalizedUrl));
+      return true;
     } catch (error) {
-      console.error("Error fetching models:", error);
+      if (requestId !== modelsRequestIdRef.current) return false;
+      console.error("Error al obtener modelos:", error);
+      setModels([]);
+      setModelFetchError("No se pudo conectar con Ollama. Asegúrate de que esté en ejecución en la URL indicada.");
+      setConnectionStatus("disconnected");
+      setConnectionLatencyMs(null);
+      setLastCheckedAt(new Date());
       toast({
-        title: "Connection Error",
+        title: "Error de conexión",
         description:
-          "Failed to connect to Ollama. Make sure Ollama is running on the specified URL.",
+          "No se pudo conectar con Ollama. Asegúrate de que esté en ejecución en la URL indicada.",
         variant: "destructive",
       });
+      return false;
     } finally {
-      setIsLoadingModels(false);
+      if (requestId === modelsRequestIdRef.current) {
+        setIsLoadingModels(false);
+      }
     }
-  };
+  }, [toast]);
 
+  // Carga inicial solamente. Las siguientes cargas ocurren por acción explícita del usuario (actualizar/Enter/restablecer)
+  // para evitar consultar en cada pulsación.
   useEffect(() => {
-    fetchModels();
-  }, [ollamaUrl]);
+    void fetchModels(ollamaUrl);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-  // Validate and set the selected model when models list changes
+  // Mantener la selección válida sin sobrescribir innecesariamente una preferencia guardada.
+  useEffect(() => {
+    const modelNames = new Set(models.map((m) => m.name));
+
+    // Si una sesión tiene modelo y el usuario no eligió uno manualmente, preferirlo.
+    if (!selectedModel) {
+      const sessionModel = currentSession?.model?.trim();
+      if (sessionModel && modelNames.has(sessionModel)) {
+        setSelectedModel(sessionModel);
+        return;
+      }
+      if (models.length > 0) {
+        const firstModel = models[0].name;
+        setSelectedModel(firstModel);
+        try {
+          localStorage.setItem("selectedModel", firstModel);
+        } catch {
+          // ignore storage errors
+        }
+      }
+      return;
+    }
+
+    // Si el modelo seleccionado no está disponible, mantenerlo (preferencia del usuario) pero avisar en la UI.
+    if (models.length > 0 && !modelNames.has(selectedModel)) {
+      setModelFetchError((prev) => prev ?? `Selected model "${selectedModel}" is not available on this server.`);
+    }
+  }, [models, selectedModel, currentSession?.id, currentSession?.model]);
+
+  // Modelos por defecto para comparar cuando hay modelos disponibles.
   useEffect(() => {
     if (models.length === 0) return;
-
-    const savedModel = localStorage.getItem('selectedModel');
-
-    // Check if we have a saved model that exists in the current models list
-    if (savedModel && models.some((m) => m.name === savedModel)) {
-      // Saved model is valid, use it (only set if not already set to avoid unnecessary re-renders)
-      if (selectedModel !== savedModel) {
-        setSelectedModel(savedModel);
-      }
-    } else {
-      // Saved model doesn't exist or current selection is invalid
-      // Use first available model
-      const firstModel = models[0].name;
-      setSelectedModel(firstModel);
-      localStorage.setItem('selectedModel', firstModel);
-    }
-  }, [models]);
+    const names = models.map((m) => m.name);
+    setCompareModelA((prev) => (prev && names.includes(prev) ? prev : (selectedModel && names.includes(selectedModel) ? selectedModel : names[0])));
+    setCompareModelB((prev) => {
+      if (prev && names.includes(prev)) return prev;
+      const alt = names.find((n) => n !== (selectedModel || names[0]));
+      return alt || names[0];
+    });
+  }, [models, selectedModel]);
 
   const handleNewChat = () => {
-    const newSession = createNewSession(selectedModel);
+    const newSession = createNewSession(selectedModel || undefined);
     setSessions((prev) => [newSession, ...prev]);
     setCurrentSession(newSession);
   };
 
   const handleSelectSession = (sessionId: string) => {
-    // Reload from storage to get the most up-to-date version
+    // Recargar desde almacenamiento para obtener la versión más actualizada
     const allSessions = getAllSessions();
     const session = allSessions.find((s) => s.id === sessionId);
     if (session) {
       setCurrentSession(session);
-      setSessions(allSessions); // Update local state
+      setSessions(allSessions); // Actualizar estado local
+
+      // Restaurar el modelo de la sesión si existe y está disponible.
+      if (session.model && session.model !== selectedModel) {
+        const modelExists = models.some((m) => m.name === session.model);
+        if (modelExists) {
+          setSelectedModel(session.model);
+          try {
+            localStorage.setItem("selectedModel", session.model);
+          } catch {
+            // ignore storage errors
+          }
+        }
+      }
     }
   };
 
@@ -181,7 +333,7 @@ export function ChatInterface() {
       if (updatedSessions.length > 0) {
         setCurrentSession(updatedSessions[0]);
       } else {
-        const newSession = createNewSession(selectedModel);
+        const newSession = createNewSession(selectedModel || undefined);
         setSessions([newSession]);
         setCurrentSession(newSession);
       }
@@ -199,23 +351,137 @@ export function ChatInterface() {
   };
 
   const handleModelChange = (model: string) => {
-    // Don't save empty model selections
-    if (!model || model.trim() === '') {
+    // No guardar selecciones de modelo vacías
+    if (!model || model.trim() === "") {
       return;
     }
 
     setSelectedModel(model);
-    localStorage.setItem('selectedModel', model);
+    try {
+      localStorage.setItem("selectedModel", model);
+    } catch {
+      // ignore storage errors
+    }
   };
 
   const handleResetOllamaUrl = () => {
-    setOllamaUrl(DEFAULT_OLLAMA_URL);
-    localStorage.setItem('ollamaUrl', DEFAULT_OLLAMA_URL);
+    const nextUrl = DEFAULT_OLLAMA_URL;
+    setOllamaUrl(nextUrl);
+    try {
+      localStorage.setItem("ollamaUrl", nextUrl);
+    } catch {
+      // ignore storage errors
+    }
     toast({
       title: "Server URL Reset",
-      description: "Ollama server URL has been reset to default.",
+      description: "La URL del servidor Ollama se restableció al valor por defecto.",
+    });
+    void fetchModels(nextUrl);
+  };
+
+  const updateCurrentSessionSettings = (patch: Partial<Pick<ChatSession, "systemPrompt" | "generationOptions">>) => {
+    setCurrentSession((prev) => {
+      if (!prev) return prev;
+      const updated: ChatSession = {
+        ...prev,
+        ...patch,
+        updatedAt: new Date(),
+      };
+      saveSession(updated);
+      setSessions((list) => list.map((s) => (s.id === updated.id ? updated : s)));
+      return updated;
     });
   };
+
+  const handleSessionSystemPromptChange = (value: string) => {
+    const trimmed = value.trim();
+    updateCurrentSessionSettings({ systemPrompt: trimmed ? value : undefined });
+  };
+
+  const handleSessionGenerationOptionsChange = (options: GenerationOptions) => {
+    const cleaned = Object.fromEntries(
+      Object.entries(options).filter(([, v]) => v !== undefined && v !== null && !(typeof v === "number" && Number.isNaN(v)))
+    ) as GenerationOptions;
+    updateCurrentSessionSettings({ generationOptions: Object.keys(cleaned).length > 0 ? cleaned : undefined });
+  };
+
+  const handleClearSessionOverrides = () => {
+    updateCurrentSessionSettings({ systemPrompt: undefined, generationOptions: undefined });
+    toast({
+      title: "Configuración local limpiada",
+      description: "Este chat volverá a usar la configuración global."
+    });
+  };
+
+  const handleExportJson = () => {
+    const allSessions = getAllSessions();
+    if (allSessions.length === 0) {
+      toast({ title: "No hay chats para exportar", description: "Crea un chat primero y luego exporta." });
+      return;
+    }
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    downloadTextFile(`simple-ollama-chat-${stamp}.json`, exportSessionsAsJson(allSessions), "application/json");
+    toast({ title: "Chats exportados", description: `${allSessions.length} chat(s) exportado(s) como JSON.` });
+  };
+
+  const handleExportMarkdown = () => {
+    if (!currentSession) {
+      toast({ title: "No hay un chat activo", description: "Selecciona un chat para exportar." });
+      return;
+    }
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const name = sanitizeFilename(currentSession.title || "chat");
+    downloadTextFile(`${name}-${stamp}.md`, exportSessionAsMarkdown(currentSession), "text/markdown");
+    toast({ title: "Chat exportado", description: "El chat actual se exportó como Markdown." });
+  };
+
+  const handleImportJson = async (file: File) => {
+    try {
+      const text = await file.text();
+      const imported = importSessionsFromJson(text);
+      const existing = getAllSessions();
+      const { merged, added, replaced } = mergeImportedSessions(existing, imported);
+      saveAllSessions(merged);
+      setSessions(merged);
+
+      // Mantener la sesión actual si todavía existe; de lo contrario seleccionar la más reciente
+      const currentId = currentSession?.id;
+      const nextCurrent = (currentId && merged.find((s) => s.id === currentId)) || merged[0] || null;
+      if (nextCurrent) {
+        setCurrentSession(nextCurrent);
+      } else {
+        const fresh = createNewSession(selectedModel || undefined);
+        setSessions([fresh]);
+        setCurrentSession(fresh);
+      }
+
+      toast({
+        title: "Chats importados",
+        description: `${imported.length} sesión(es) procesada(s) (${added} agregada(s), ${replaced} actualizada(s)).`,
+      });
+    } catch (error) {
+      console.error("Error al importar:", error);
+      toast({
+        title: "Error al importar",
+        description: error instanceof Error ? error.message : "No se pudo importar el archivo seleccionado.",
+        variant: "destructive",
+      });
+    }
+  };
+
+  const connectionLabel =
+    connectionStatus === "connected"
+      ? `Conectado${connectionLatencyMs !== null ? ` (${connectionLatencyMs} ms)` : ""}`
+      : connectionStatus === "checking"
+        ? "Comprobando conexión..."
+        : "Desconectado";
+
+  const connectionDotClass =
+    connectionStatus === "connected"
+      ? "bg-green-500"
+      : connectionStatus === "checking"
+        ? "bg-yellow-500 animate-pulse"
+        : "bg-red-500";
 
   return (
     <div className="flex h-screen bg-gradient-bg">
@@ -229,11 +495,19 @@ export function ChatInterface() {
         onTogglePin={handleTogglePin}
       />
       <div className="flex flex-col flex-1">
-        {/* Header */}
+        {/* Encabezado */}
         <div className="border-b border-border/50 bg-card/30 backdrop-blur-sm">
-          <div className="flex items-center justify-between pl-8 pr-4 pt-4 pb-4">
-            <div className="flex items-center gap-3">
-
+          <div className="flex items-center justify-between pl-8 pr-4 pt-4 pb-4 gap-4">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="flex items-center gap-2 min-w-0" title={lastCheckedAt ? `${connectionLabel}. Última comprobación: ${lastCheckedAt.toLocaleTimeString()}` : connectionLabel}>
+                <span className={cn("inline-block w-2.5 h-2.5 rounded-full flex-shrink-0", connectionDotClass)} />
+                <span className="text-xs text-muted-foreground truncate">{connectionLabel}</span>
+              </div>
+              {modelFetchError && connectionStatus !== "disconnected" && (
+                <p className="text-xs text-destructive max-w-md truncate" title={modelFetchError}>
+                  {modelFetchError}
+                </p>
+              )}
             </div>
 
             <div className="flex items-center gap-3">
@@ -242,12 +516,24 @@ export function ChatInterface() {
                   htmlFor="ollama-url"
                   className="text-sm text-muted-foreground"
                 >
-                  Ollama Server URL:
+                  URL del servidor Ollama:
                 </Label>
                 <Input
                   id="ollama-url"
                   value={ollamaUrl}
                   onChange={(e) => setOllamaUrl(e.target.value)}
+                  onBlur={() => {
+                    const normalized = normalizeOllamaUrl(ollamaUrl);
+                    if (normalized && normalized !== ollamaUrl) {
+                      setOllamaUrl(normalized);
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void fetchModels(ollamaUrl);
+                    }
+                  }}
                   className={cn(
                     "w-48 bg-input/50 border-border/50",
                     "focus:border-primary/50 focus:ring-1 focus:ring-primary/20"
@@ -259,28 +545,55 @@ export function ChatInterface() {
               <Button
                 variant="outline"
                 size="icon"
-                onClick={fetchModels}
+                onClick={() => void fetchModels(ollamaUrl)}
                 disabled={isLoadingModels}
                 className={cn(
                   "border-border/50 hover:bg-transparent hover:border-primary hover:text-primary transition-colors",
                   isLoadingModels && "animate-spin"
                 )}
+                aria-label="Actualizar modelos y conexión"
+                title="Actualizar modelos y conexión"
               >
                 <RefreshCw className="w-4 h-4" />
+              </Button>
+
+              <Button
+                variant={compareMode ? "secondary" : "outline"}
+                size="sm"
+                onClick={() => setCompareMode((v) => !v)}
+                className={cn("border-border/50", !compareMode && "hover:bg-transparent hover:border-primary hover:text-primary")}
+                title="Comparar dos modelos lado a lado"
+              >
+                <Columns2 className="w-4 h-4 mr-2" />
+                {compareMode ? "Comparando" : "Comparar"}
               </Button>
 
               <SettingsPanel
                 streamingMode={streamingMode}
                 onStreamingModeChange={setStreamingMode}
                 onResetOllamaUrl={handleResetOllamaUrl}
+                onExportJson={handleExportJson}
+                onExportMarkdown={handleExportMarkdown}
+                onImportJson={handleImportJson}
+                canExportMarkdown={!!currentSession && currentSession.messages.length > 0}
+                globalSystemPrompt={globalSystemPrompt}
+                onGlobalSystemPromptChange={setGlobalSystemPrompt}
+                globalGenerationOptions={globalGenerationOptions}
+                onGlobalGenerationOptionsChange={setGlobalGenerationOptions}
+                sessionSystemPrompt={currentSession?.systemPrompt ?? ""}
+                onSessionSystemPromptChange={handleSessionSystemPromptChange}
+                sessionGenerationOptions={currentSession?.generationOptions ?? {}}
+                onSessionGenerationOptionsChange={handleSessionGenerationOptionsChange}
+                onClearSessionOverrides={handleClearSessionOverrides}
+                hasSessionOverrides={!!(currentSession?.systemPrompt?.trim() || (currentSession?.generationOptions && Object.keys(currentSession.generationOptions).length > 0))}
                 onClearHistory={() => {
                   clearAllSessions();
-                  const newSession = createNewSession(selectedModel);
+                  const newSession = createNewSession(selectedModel || undefined);
                   setSessions([newSession]);
                   setCurrentSession(newSession);
                   toast({
-                    title: "History Cleared",
-                    description: "All chat history has been removed.",
+                    title: "Historial borrado",
+                    description: "Todo el historial de chats fue eliminado.",
                   });
                 }}
               />
@@ -288,18 +601,51 @@ export function ChatInterface() {
           </div>
         </div>
 
-        {/* Messages */}
-        <div className="flex-1 overflow-y-auto">
+        {compareMode ? (
+          <ComparePanel
+            ollamaUrl={ollamaUrl}
+            models={models}
+            modelA={compareModelA}
+            modelB={compareModelB}
+            onModelAChange={setCompareModelA}
+            onModelBChange={setCompareModelB}
+            systemPrompt={effectiveSystemPrompt}
+            options={(() => {
+              const o = effectiveGenerationOptions;
+              const out: Record<string, number> = {};
+              if (typeof o.temperature === "number") out.temperature = o.temperature;
+              if (typeof o.topP === "number") out.top_p = o.topP;
+              if (typeof o.topK === "number") out.top_k = Math.trunc(o.topK);
+              if (typeof o.numCtx === "number") out.num_ctx = Math.trunc(o.numCtx);
+              if (typeof o.seed === "number") out.seed = Math.trunc(o.seed);
+              if (typeof o.repeatPenalty === "number") out.repeat_penalty = o.repeatPenalty;
+              return out;
+            })()}
+            onClose={() => setCompareMode(false)}
+          />
+        ) : (
+        <>
+        {/* Mensajes */}
+        <div
+          ref={messagesContainerRef}
+          onScroll={handleMessagesScroll}
+          className="flex-1 overflow-y-auto"
+        >
           {messages.length === 0 ? (
             <div className="flex items-center justify-center h-full">
               <div className="text-center max-w-md mx-auto p-8">
                 <h2 className="text-2xl font-semibold text-foreground mb-2">
-                  Welcome to Simple Ollama Chat
+                  Bienvenido a Simple Ollama Chat
                 </h2>
                 <p className="text-muted-foreground">
-                  Start a conversation with your AI assistant. Select a model
-                  and type your message below.
+                  Inicia una conversación con tu asistente de IA. Selecciona un modelo
+                  y escribe tu mensaje abajo.
                 </p>
+                {modelFetchError && (
+                  <p className="mt-3 text-sm text-destructive">
+                    {modelFetchError}
+                  </p>
+                )}
               </div>
             </div>
           ) : (
@@ -312,12 +658,20 @@ export function ChatInterface() {
                   message.role === "assistant" &&
                   thinkingMode &&
                   isLoading;
+                const isLastAssistant = message.role === "assistant" && isLastMessage;
+                const isLastUser =
+                  message.role === "user" &&
+                  index === messages.map((m) => m.role).lastIndexOf("user");
 
                 return (
                   <ChatMessage
                     key={message.id}
                     message={message}
                     isThinkingActive={isThinkingActive}
+                    canRegenerate={isLastAssistant && !isLoading}
+                    canEdit={isLastUser && !isLoading}
+                    onRegenerate={() => void regenerateLastResponse()}
+                    onEdit={(messageId, newContent) => void editMessageAndResend(messageId, newContent)}
                   />
                 );
               })}
@@ -340,6 +694,7 @@ export function ChatInterface() {
                         />
                       </div>
                     </div>
+                    <span className="text-xs text-muted-foreground">Generando respuesta...</span>
                   </div>
                 </div>
               )}
@@ -348,7 +703,7 @@ export function ChatInterface() {
           )}
         </div>
 
-        {/* Input */}
+        {/* Entrada */}
         <ChatInput
           onSendMessage={sendMessage}
           isLoading={isLoading}
@@ -361,6 +716,8 @@ export function ChatInterface() {
           models={models}
           isLoadingModels={isLoadingModels}
         />
+        </>
+        )}
       </div>
     </div>
   );

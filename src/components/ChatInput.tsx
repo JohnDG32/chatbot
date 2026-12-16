@@ -60,7 +60,7 @@ export function ChatInput({
               value={message}
               onChange={(e) => setMessage(e.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder="Type your message..."
+              placeholder="Escribe tu mensaje..."
               disabled={disabled}
               className={cn(
                 "min-h-[60px] max-h-[120px] resize-none rounded-xl",
@@ -108,7 +108,7 @@ export function ChatInput({
               "focus:border-foreground focus:ring-1 focus:ring-foreground/20",
               "transition-all duration-200"
             )}>
-              <SelectValue placeholder="Select model..." className="truncate" />
+              <SelectValue placeholder="Selecciona un modelo..." className="truncate" />
             </SelectTrigger>
             <SelectContent className="border-border/50">
               {models.map((model) => (
@@ -138,7 +138,7 @@ export function ChatInput({
             )}
           >
             <Brain className="w-3.5 h-3.5 mr-1.5" />
-            Thinking
+            Pensamiento
           </Button>
         </div>
       </div>

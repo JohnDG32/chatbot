@@ -1,6 +1,6 @@
-import { useState, useRef, useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useToast } from "@/hooks/use-toast";
-import type { Message, ChatSession } from "@/lib/chatHistory";
+import type { Message, ChatSession, GenerationOptions } from "@/lib/chatHistory";
 import {
   saveSession,
   generateSessionTitle,
@@ -11,8 +11,61 @@ interface UseChatStateProps {
   selectedModel: string;
   thinkingMode: boolean;
   streamingMode: boolean;
+  systemPrompt?: string;
+  generationOptions?: GenerationOptions;
   currentSession: ChatSession | null;
   onSessionUpdate: (session: ChatSession) => void;
+}
+
+function messagesSignature(messages: Message[]): string {
+  return JSON.stringify(
+    messages.map((m) => ({
+      id: m.id,
+      role: m.role,
+      content: m.content,
+      thinking: m.thinking ?? "",
+      error: m.error ?? "",
+      stopped: m.stopped ?? false,
+      // timestamp is serialized for stability; enough for change detection
+      t: m.timestamp instanceof Date ? m.timestamp.toISOString() : String(m.timestamp),
+    }))
+  );
+}
+
+async function readErrorMessage(response: Response): Promise<string> {
+  const fallback = `HTTP error! status: ${response.status}${response.statusText ? ` ${response.statusText}` : ""}`;
+  try {
+    const contentType = response.headers.get("content-type") || "";
+    if (contentType.includes("application/json")) {
+      const data = await response.json();
+      if (typeof data?.error === "string" && data.error.trim()) return data.error;
+      if (typeof data?.message === "string" && data.message.trim()) return data.message;
+    } else {
+      const text = (await response.text()).trim();
+      if (text) return text.slice(0, 300);
+    }
+  } catch {
+    // ignore parse errors and use fallback
+  }
+  return fallback;
+}
+
+function getErrorMessage(error: unknown): string {
+  if (error instanceof Error && error.message.trim()) return error.message;
+  if (typeof error === "string" && error.trim()) return error;
+  return "Unexpected error occurred.";
+}
+
+function buildOllamaOptions(options?: GenerationOptions): Record<string, number> | undefined {
+  if (!options) return undefined;
+  const out: Record<string, number> = {};
+  if (typeof options.temperature === "number") out.temperature = options.temperature;
+  if (typeof options.topP === "number") out.top_p = options.topP;
+  if (typeof options.topK === "number") out.top_k = Math.trunc(options.topK);
+  if (typeof options.numCtx === "number") out.num_ctx = Math.trunc(options.numCtx);
+  if (typeof options.seed === "number") out.seed = Math.trunc(options.seed);
+  if (typeof options.repeatPenalty === "number") out.repeat_penalty = options.repeatPenalty;
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 export function useChatState({
@@ -20,223 +73,443 @@ export function useChatState({
   selectedModel,
   thinkingMode,
   streamingMode,
+  systemPrompt,
+  generationOptions,
   currentSession,
   onSessionUpdate,
 }: UseChatStateProps) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [isLoading, setIsLoading] = useState(false);
-  const [abortController, setAbortController] = useState<AbortController | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
-  const isLoadingSession = useRef(false);
+  const messagesContainerRef = useRef<HTMLDivElement>(null);
+  const shouldAutoScrollRef = useRef(true);
+  const currentSessionRef = useRef<ChatSession | null>(currentSession);
+  const messagesRef = useRef<Message[]>(messages);
+  const activeSessionIdRef = useRef<string | null>(null);
+  const activeAssistantMessageIdRef = useRef<string | null>(null);
+  const onSessionUpdateRef = useRef(onSessionUpdate);
+  const systemPromptRef = useRef(systemPrompt);
+  const generationOptionsRef = useRef(generationOptions);
+  const lastPersistedSignatureRef = useRef<string>("session:none|messages:[]");
+  const loadedSessionIdRef = useRef<string | null>(null);
   const { toast } = useToast();
+
+  // Keep refs in sync during render so async handlers see the latest values.
+  currentSessionRef.current = currentSession;
+  messagesRef.current = messages;
+  onSessionUpdateRef.current = onSessionUpdate;
+  systemPromptRef.current = systemPrompt;
+  generationOptionsRef.current = generationOptions;
 
   // Load messages when session changes
   useEffect(() => {
-    isLoadingSession.current = true;
-    if (currentSession) {
-      setMessages(currentSession.messages);
-    } else {
-      setMessages([]);
+    // Abort any in-flight generation when switching sessions to avoid
+    // streaming updates being written into the wrong chat.
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
     }
-    // Reset the flag after a short delay to allow React to finish rendering
-    setTimeout(() => {
-      isLoadingSession.current = false;
-    }, 0);
+    activeSessionIdRef.current = null;
+    activeAssistantMessageIdRef.current = null;
+    setIsLoading(false);
+
+    const nextMessages = currentSession?.messages ?? [];
+    const nextSessionId = currentSession?.id ?? null;
+    const nextModel = currentSession?.model ?? "";
+    loadedSessionIdRef.current = nextSessionId;
+    lastPersistedSignatureRef.current = `session:${nextSessionId ?? "none"}|model:${nextModel}|messages:${messagesSignature(nextMessages)}`;
+    setMessages(nextMessages);
+    shouldAutoScrollRef.current = true;
+    requestAnimationFrame(() => {
+      messagesEndRef.current?.scrollIntoView({ behavior: "auto" });
+    });
+    // Intentionally reload only when the session identity changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentSession?.id]);
 
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  const handleMessagesScroll = () => {
+    const el = messagesContainerRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    shouldAutoScrollRef.current = distanceFromBottom < 120;
   };
 
   useEffect(() => {
-    scrollToBottom();
+    if (!shouldAutoScrollRef.current) return;
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
-  // Save session whenever messages change (but not on initial load)
+  // Save session whenever messages/model actually change (but not on session load).
   useEffect(() => {
-    // Don't save if we're currently loading a session
-    if (isLoadingSession.current) return;
+    const session = currentSessionRef.current;
+    if (!session) return;
+    if (loadedSessionIdRef.current !== session.id) return;
 
-    if (!currentSession) return;
+    const effectiveModel = selectedModel || session.model || "";
+    const signature = `session:${session.id}|model:${effectiveModel}|messages:${messagesSignature(messages)}`;
+    if (signature === lastPersistedSignatureRef.current) return;
 
-    // Only save if we have messages
-    if (messages.length > 0) {
-      const updatedSession: ChatSession = {
-        ...currentSession,
-        messages,
-        updatedAt: new Date(),
-        model: selectedModel,
-      };
-
-      // Auto-generate title from first message if still "New Chat"
-      if (updatedSession.title === "New Chat" && messages.length > 0) {
-        updatedSession.title = generateSessionTitle(messages);
-      }
-
-      saveSession(updatedSession);
-      onSessionUpdate(updatedSession);
+    // Only persist non-empty chats (empty chats are created explicitly; clearChat persists explicitly).
+    if (messages.length === 0) {
+      // Keep signature in sync so a later real change can persist.
+      lastPersistedSignatureRef.current = signature;
+      return;
     }
-  }, [messages, currentSession, selectedModel]);
+
+    const updatedSession: ChatSession = {
+      ...session,
+      messages,
+      updatedAt: new Date(),
+      model: effectiveModel || undefined,
+    };
+
+    // Auto-generar título desde el primer mensaje si sigue siendo "Nuevo chat"
+    if ((updatedSession.title === "Nuevo chat" || updatedSession.title === "New Chat") && messages.length > 0) {
+      updatedSession.title = generateSessionTitle(messages);
+    }
+
+    // Avoid persisting stale updates from a previous session.
+    if (currentSessionRef.current?.id !== session.id) return;
+
+    saveSession(updatedSession);
+    lastPersistedSignatureRef.current = signature;
+    onSessionUpdateRef.current(updatedSession);
+  }, [messages, selectedModel]);
 
   const clearChat = () => {
+    const session = currentSessionRef.current;
     setMessages([]);
-    if (currentSession) {
+    if (session) {
       const updatedSession: ChatSession = {
-        ...currentSession,
+        ...session,
         messages: [],
         updatedAt: new Date(),
+        model: selectedModel || session.model,
       };
       saveSession(updatedSession);
-      onSessionUpdate(updatedSession);
+      lastPersistedSignatureRef.current = `session:${session.id}|model:${updatedSession.model ?? ""}|messages:${messagesSignature([])}`;
+      onSessionUpdateRef.current(updatedSession);
     }
   };
 
   const stopGeneration = () => {
-    if (abortController) {
-      abortController.abort();
-      setAbortController(null);
+    const assistantId = activeAssistantMessageIdRef.current;
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+      activeSessionIdRef.current = null;
       setIsLoading(false);
+
+      if (assistantId) {
+        setMessages((prev) =>
+          prev.map((msg) =>
+            msg.id === assistantId && msg.role === "assistant"
+              ? { ...msg, stopped: true }
+              : msg
+          )
+        );
+      }
+      activeAssistantMessageIdRef.current = null;
     }
   };
 
-  const sendMessage = async (content: string) => {
+  const requestAssistantResponse = async (requestMessages: Message[]) => {
+    const session = currentSessionRef.current;
+    const sessionId = session?.id;
+
     if (!selectedModel) {
       toast({
-        title: "No Model Selected",
-        description: "Please select a model before sending a message.",
+        title: "No hay modelo seleccionado",
+        description: "Selecciona un modelo antes de enviar un mensaje.",
         variant: "destructive",
       });
       return;
     }
 
-    const userMessage: Message = {
-      id: Date.now().toString(),
-      content,
-      role: 'user',
-      timestamp: new Date(),
-    };
+    if (!sessionId) {
+      toast({
+        title: "No hay un chat activo",
+        description: "Crea o selecciona un chat antes de enviar un mensaje.",
+        variant: "destructive",
+      });
+      return;
+    }
 
-    setMessages(prev => [...prev, userMessage]);
+    // Prevent overlapping generations from interleaving in the same chat.
+    if (abortControllerRef.current) {
+      toast({
+        title: "Generación en curso",
+        description: "Detén la respuesta actual antes de enviar otro mensaje.",
+      });
+      return;
+    }
+
+    if (currentSessionRef.current?.id !== sessionId) return;
+    shouldAutoScrollRef.current = true;
+    setMessages(requestMessages);
     setIsLoading(true);
 
     const controller = new AbortController();
-    setAbortController(controller);
+    abortControllerRef.current = controller;
+    activeSessionIdRef.current = sessionId;
+
+    const isRequestActive = () =>
+      activeSessionIdRef.current === sessionId &&
+      currentSessionRef.current?.id === sessionId &&
+      abortControllerRef.current === controller;
+
+    let assistantMessageId: string | null = null;
 
     try {
+      const effectiveSystemPrompt = systemPromptRef.current?.trim();
+      const apiMessages = [
+        ...(effectiveSystemPrompt ? [{ role: "system" as const, content: effectiveSystemPrompt }] : []),
+        ...requestMessages.map((msg) => ({
+          role: msg.role,
+          content: msg.content,
+        })),
+      ];
+      const options = buildOllamaOptions(generationOptionsRef.current);
+
       const response = await fetch(`${ollamaUrl}/api/chat`, {
-        method: 'POST',
+        method: "POST",
         headers: {
-          'Content-Type': 'application/json',
+          "Content-Type": "application/json",
         },
         body: JSON.stringify({
           model: selectedModel,
-          messages: [...messages, userMessage].map(msg => ({
-            role: msg.role,
-            content: msg.content,
-          })),
+          messages: apiMessages,
           stream: streamingMode,
           think: thinkingMode,
+          ...(options ? { options } : {}),
         }),
         signal: controller.signal,
       });
 
       if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
+        throw new Error(await readErrorMessage(response));
       }
 
       if (streamingMode) {
         const reader = response.body?.getReader();
         if (!reader) {
-          throw new Error('Failed to get response reader');
+          throw new Error("No se pudo obtener el lector de la respuesta");
         }
 
         const assistantMessage: Message = {
           id: (Date.now() + 1).toString(),
-          content: '',
-          role: 'assistant',
+          content: "",
+          role: "assistant",
           timestamp: new Date(),
-          ...(thinkingMode && { thinking: '' }),
+          ...(thinkingMode && { thinking: "" }),
         };
+        assistantMessageId = assistantMessage.id;
+        activeAssistantMessageIdRef.current = assistantMessage.id;
 
-        setMessages(prev => [...prev, assistantMessage]);
+        if (!isRequestActive()) return;
+        setMessages((prev) => [...prev, assistantMessage]);
 
-        let fullContent = '';
-        let fullThinking = '';
+        let fullContent = "";
+        let fullThinking = "";
+        let buffer = "";
+        let streamError: string | null = null;
+        const decoder = new TextDecoder();
+
+        const processLine = (line: string) => {
+          if (!line.trim() || !isRequestActive() || !assistantMessageId) return;
+          let data: unknown;
+          try {
+            data = JSON.parse(line);
+          } catch {
+            // Skip invalid JSON lines/chunks
+            return;
+          }
+
+          if (!data || typeof data !== "object") return;
+          const record = data as Record<string, unknown>;
+          const messageRecord =
+            record.message && typeof record.message === "object"
+              ? (record.message as Record<string, unknown>)
+              : null;
+
+          if (typeof record.error === "string" && record.error.trim()) {
+            streamError = record.error;
+            return;
+          }
+
+          let hasUpdate = false;
+          const contentChunk =
+            (messageRecord && typeof messageRecord.content === "string" ? messageRecord.content : undefined) ??
+            (typeof record.response === "string" ? record.response : undefined);
+          if (contentChunk && contentChunk.length > 0) {
+            fullContent += contentChunk;
+            hasUpdate = true;
+          }
+
+          if (
+            thinkingMode &&
+            messageRecord &&
+            typeof messageRecord.thinking === "string" &&
+            messageRecord.thinking.length > 0
+          ) {
+            fullThinking += messageRecord.thinking;
+            hasUpdate = true;
+          }
+
+          if (hasUpdate) {
+            setMessages((prev) =>
+              prev.map((msg) =>
+                msg.id === assistantMessageId
+                  ? {
+                      ...msg,
+                      content: fullContent,
+                      ...(thinkingMode && { thinking: fullThinking }),
+                    }
+                  : msg
+              )
+            );
+          }
+        };
 
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
+          if (!isRequestActive()) return;
 
-          const chunk = new TextDecoder().decode(value);
-          const lines = chunk.split('\n').filter(line => line.trim());
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() ?? "";
 
           for (const line of lines) {
-            try {
-              const data = JSON.parse(line);
-              let hasUpdate = false;
-
-              if (data.message?.content) {
-                fullContent += data.message.content;
-                hasUpdate = true;
-              }
-
-              if (thinkingMode && data.message?.thinking) {
-                fullThinking += data.message.thinking;
-                hasUpdate = true;
-              }
-
-              if (hasUpdate) {
-                setMessages(prev => prev.map(msg =>
-                  msg.id === assistantMessage.id
-                    ? {
-                        ...msg,
-                        content: fullContent,
-                        ...(thinkingMode && { thinking: fullThinking })
-                      }
-                    : msg
-                ));
-              }
-            } catch (e) {
-              // Skip invalid JSON lines
-            }
+            processLine(line);
+            if (streamError) break;
           }
+          if (streamError) break;
+        }
+
+        buffer += decoder.decode();
+        if (buffer.trim()) {
+          processLine(buffer);
+        }
+
+        if (streamError) {
+          throw new Error(streamError);
         }
       } else {
-        // Non-streaming mode - wait for complete response
+        // Modo sin streaming: esperar la respuesta completa
         const responseData = await response.json();
+        if (!isRequestActive()) return;
+
+        if (typeof responseData?.error === "string" && responseData.error.trim()) {
+          throw new Error(responseData.error);
+        }
+
         const assistantMessage: Message = {
           id: (Date.now() + 1).toString(),
-          content: responseData.message?.content || responseData.response || '',
-          role: 'assistant',
+          content: responseData.message?.content || responseData.response || "",
+          role: "assistant",
           timestamp: new Date(),
-          ...(thinkingMode && responseData.message?.thinking && { thinking: responseData.message.thinking }),
+          ...(thinkingMode &&
+            typeof responseData.message?.thinking === "string" &&
+            responseData.message.thinking && {
+              thinking: responseData.message.thinking,
+            }),
         };
 
-        setMessages(prev => [...prev, assistantMessage]);
+        setMessages((prev) => [...prev, assistantMessage]);
       }
-    } catch (error: any) {
-      if (error.name === 'AbortError') {
-        console.log('Request was aborted');
+    } catch (error: unknown) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        console.log("La solicitud fue cancelada");
       } else {
-        console.error('Error sending message:', error);
-        toast({
-          title: "Error",
-          description: "Failed to send message. Check your Ollama connection.",
-          variant: "destructive",
-        });
+        console.error("Error al enviar el mensaje:", error);
+        const message = getErrorMessage(error);
+        if (isRequestActive()) {
+          if (assistantMessageId) {
+            setMessages((prev) =>
+              prev.map((msg) =>
+                msg.id === assistantMessageId && msg.role === "assistant"
+                  ? { ...msg, error: message }
+                  : msg
+              )
+            );
+          }
+          toast({
+            title: "Error",
+            description: message || "No se pudo enviar el mensaje. Revisa tu conexión con Ollama.",
+            variant: "destructive",
+          });
+        }
       }
     } finally {
-      setIsLoading(false);
-      setAbortController(null);
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+        activeSessionIdRef.current = null;
+        activeAssistantMessageIdRef.current = null;
+        setIsLoading(false);
+      }
     }
+  };
+
+  const sendMessage = async (content: string) => {
+    if (!content.trim()) return;
+    const userMessage: Message = {
+      id: Date.now().toString(),
+      content,
+      role: "user",
+      timestamp: new Date(),
+    };
+    await requestAssistantResponse([...messagesRef.current, userMessage]);
+  };
+
+  const regenerateLastResponse = async () => {
+    if (isLoading || abortControllerRef.current) return;
+    const currentMessages = messagesRef.current;
+    if (currentMessages.length === 0) return;
+
+    let lastUserIndex = -1;
+    for (let i = currentMessages.length - 1; i >= 0; i--) {
+      if (currentMessages[i].role === "user") {
+        lastUserIndex = i;
+        break;
+      }
+    }
+    if (lastUserIndex < 0) return;
+
+    // Keep history up to and including the last user message, then regenerate assistant reply.
+    const baseMessages = currentMessages.slice(0, lastUserIndex + 1);
+    await requestAssistantResponse(baseMessages);
+  };
+
+  const editMessageAndResend = async (messageId: string, newContent: string) => {
+    const trimmed = newContent.trim();
+    if (!trimmed || isLoading || abortControllerRef.current) return;
+    const currentMessages = messagesRef.current;
+    const index = currentMessages.findIndex((m) => m.id === messageId);
+    if (index < 0) return;
+    const target = currentMessages[index];
+    if (target.role !== "user") return;
+
+    const editedMessage: Message = {
+      ...target,
+      content: trimmed,
+      timestamp: new Date(),
+    };
+    const baseMessages = [...currentMessages.slice(0, index), editedMessage];
+    await requestAssistantResponse(baseMessages);
   };
 
   return {
     messages,
     isLoading,
     messagesEndRef,
+    messagesContainerRef,
+    handleMessagesScroll,
     clearChat,
     stopGeneration,
     sendMessage,
+    regenerateLastResponse,
+    editMessageAndResend,
   };
 }

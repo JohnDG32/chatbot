@@ -1,65 +1,81 @@
 # Simple Ollama Chat
 
-A lightweight, privacy-focused chat client for Ollama models, built with React and TypeScript. Use it to quickly experiment with different Ollama endpoints and models in a clean, responsive UI.
+Un cliente de chat ligero y enfocado en la privacidad para modelos de Ollama, construido con React y TypeScript. Úsalo para experimentar rápidamente con distintos endpoints y modelos de Ollama en una interfaz limpia y responsiva.
 
-![Screenshot Light](misc/simple-ollama-chat-main-screenshot-light.png)
-![Screenshot Dark](misc/simple-ollama-chat-main-screenshot-dark.png)
+![Captura en modo claro](misc/simple-ollama-chat-main-screenshot-light.png)
+![Captura en modo oscuro](misc/simple-ollama-chat-main-screenshot-dark.png)
 
-## Features
+## Características
 
-- 💬 Chat with Ollama models using a clean, intuitive interface.
-- 🔌 Connect to any Ollama API endpoint.
-- 🔁 Switch models on the fly.
-- 🧠 Toggle "thinking" mode for models that support it.
-- ⚡ Streaming responses for a more dynamic, real-time experience.
-- 🌗 Light and dark theme support.
-- 🔒 Privacy-first, chat history is stored locally in the browser's `localStorage`.
+- Chatea con modelos de Ollama usando una interfaz limpia e intuitiva.
+- Conéctate a cualquier endpoint de la API de Ollama.
+- Cambia de modelo al instante.
+- Activa el modo "pensamiento" para modelos que lo soporten.
+- Respuestas en streaming para una experiencia más dinámica y en tiempo real.
+- Soporte para tema claro y oscuro.
+- Privacidad primero: el historial de chat se guarda localmente en el `localStorage` del navegador.
 
-## Requirements
+## Requisitos
 
-- Node.js (recommended via `nvm`) and `npm` or `pnpm`.
+- Node.js (recomendado mediante `nvm`) y `npm`.
+- Una instancia de [Ollama](https://ollama.com/) en ejecución (local o remota).
 
-## Quick Start
+## Inicio rápido
 
-Run these commands to get started locally:
+### Local (Node + Ollama en tu máquina)
+
+Ejecuta estos comandos para comenzar en local:
 
 ```sh
-# Clone the repository
+# Clonar el repositorio
 git clone https://github.com/jonigl/simple-ollama-chat.git
 cd simple-ollama-chat
 
-# Install dependencies
+# Instalar dependencias
 npm install
 
-# Start the dev server
+# Iniciar el servidor de desarrollo
 npm run dev
 ```
 
-Open `http://localhost:5173` (or the URL shown by Vite) in your browser.
+Abre `http://localhost:8080` (o la URL que muestre Vite) en tu navegador.
 
-## Usage
+### Docker Compose (web + Ollama)
 
-- Select an Ollama model from the UI or enter a custom API endpoint.
-- Send messages and receive streaming responses when supported by the model.
-- Switch themes or toggle thinking mode via the settings panel.
+Este repositorio incluye un `docker-compose.yml` que inicia tanto la interfaz web como Ollama.
 
-This project was scaffolded using Lovable.
+```sh
+docker compose up --build
+```
 
-## Privacy and Storage
+Luego abre `http://localhost:8080`.
 
-All chat history is saved locally to the browser's `localStorage` by default. No data is sent to any third-party storage unless you explicitly configure a remote endpoint.
+Notas:
+- El contenedor web hace proxy de `/api/*` al servicio `ollama` mediante Nginx, por lo que la URL por defecto de Ollama (`http://localhost:11434`) también funciona cuando Ollama está expuesto en tu host.
+- Descarga un modelo dentro del contenedor de Ollama (ejemplo): `docker compose exec ollama ollama pull qwen2.5:1.5b`
 
+## Uso
 
-## MCP Server Bridge
+- Ingresa la URL de tu servidor Ollama (por defecto: `http://localhost:11434`) y actualiza los modelos.
+- Selecciona un modelo y comienza a chatear.
+- Usa el panel de configuración para activar el streaming y cambiar el tema.
+- Usa la barra lateral del historial para gestionar conversaciones (renombrar, fijar, eliminar).
 
-To effortlessly integrate and test Model Context Protocol (MCP) servers with this client, you can use the ollama-mcp-bridge: https://github.com/jonigl/ollama-mcp-bridge. The bridge acts as a transparent proxy in front of the standard Ollama API, enabling the seamless use of custom MCP servers alongside existing Ollama models. It introduces a dedicated endpoint that you can point this client toward, significantly simplifying development and testing of your MCP servers, whether they run locally or are accessed behind a network proxy.
+## Privacidad y almacenamiento
 
-You can point this client's Ollama endpoint directly at the bridge (for example, http://localhost:PORT). This configuration allows your client, the bridge, Ollama, and your MCP server to all run and interact locally. This creates a streamlined environment for end-to-end testing and development of your custom MCP server logic.
+Todo el historial de chat se guarda localmente en el `localStorage` del navegador por defecto. No se envían datos a ningún almacenamiento de terceros a menos que configures explícitamente un endpoint remoto.
 
-## Tech Stack and knowledgements
+## Puente MCP
+
+Para integrar y probar servidores Model Context Protocol (MCP) con este cliente, puedes usar `ollama-mcp-bridge`: https://github.com/jonigl/ollama-mcp-bridge.
+
+El puente actúa como un proxy delante de la API de Ollama, permitiendo que este cliente funcione con configuraciones habilitadas para MCP apuntando la URL del servidor Ollama al endpoint del puente.
+
+## Stack tecnológico
 
 - Vite
 - React + TypeScript
 - Tailwind CSS
-- shadcn/ui components
-- Lovable was used to create the initial project scaffolding.
+- Componentes de shadcn/ui
+
+Este proyecto fue generado inicialmente con Lovable.
