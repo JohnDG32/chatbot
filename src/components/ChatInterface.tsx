@@ -3,7 +3,7 @@ import { ChatMessage } from "./ChatMessage";
 import { ChatInput } from "./ChatInput";
 import { SettingsPanel } from "./SettingsPanel";
 import { ChatHistoryNav } from "./ChatHistoryNav";
-import { Columns2 } from "lucide-react";
+import { Columns2, ArrowDown, Copy } from "lucide-react";
 
 const ComparePanel = lazy(() => import("./ComparePanel").then((m) => ({ default: m.ComparePanel })));
 import { Button } from "@/components/ui/button";
@@ -117,6 +117,7 @@ export function ChatInterface() {
   const [compareMode, setCompareMode] = useState(false);
   const [compareModelA, setCompareModelA] = useState("");
   const [compareModelB, setCompareModelB] = useState("");
+  const [showScrollDownButton, setShowScrollDownButton] = useState(false);
   const { toast } = useToast();
   const modelsRequestIdRef = useRef(0);
 
@@ -176,6 +177,7 @@ export function ChatInterface() {
     messagesEndRef,
     messagesContainerRef,
     handleMessagesScroll,
+    scrollToBottom,
     stopGeneration,
     sendMessage,
     regenerateLastResponse,
@@ -496,6 +498,29 @@ export function ChatInterface() {
     toast({ title: "Chat exportado", description: "El chat actual se exportó como Markdown." });
   };
 
+  const handleCopyChat = async () => {
+    if (!currentSession || currentSession.messages.length === 0) {
+      toast({
+        title: "Nada que copiar",
+        description: "Este chat no tiene mensajes todavía.",
+        variant: "destructive",
+      });
+      return;
+    }
+    try {
+      const md = exportSessionAsMarkdown(currentSession);
+      await navigator.clipboard.writeText(md);
+      toast({ title: "Chat copiado", description: "El chat se copió al portapapeles en formato Markdown." });
+    } catch (error) {
+      console.error("Error al copiar chat:", error);
+      toast({
+        title: "No se pudo copiar",
+        description: "Tu navegador no permitió copiar al portapapeles.",
+        variant: "destructive",
+      });
+    }
+  };
+
   const handleImportJson = async (file: File) => {
     try {
       const text = await file.text();
@@ -573,7 +598,7 @@ export function ChatInterface() {
                 URL activa: {ollamaUrl}
               </div>
               <div className="text-[11px] text-muted-foreground truncate max-w-md" title={`Configuración efectiva: ${hasSessionOverrides ? "global + local" : "global"}`}>
-                Configuración efectiva: {hasSessionOverrides ? "global + local" : "global"}
+                Configuración efectiva: {hasSessionOverrides ? "global + local" : "global"} · Guardado en este navegador
               </div>
               {modelFetchError && (
                 <p className="text-xs text-destructive max-w-md truncate" title={modelFetchError}>
@@ -651,6 +676,18 @@ export function ChatInterface() {
                 {compareMode ? "Comparando" : "Comparar"}
               </Button>
 
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void handleCopyChat()}
+                disabled={!currentSession || currentSession.messages.length === 0}
+                className="hover:bg-transparent hover:border-primary hover:text-primary"
+                title="Copiar chat (Markdown)"
+              >
+                <Copy className="w-4 h-4 mr-2" />
+                Copiar chat
+              </Button>
+
               <SettingsPanel
                 streamingMode={streamingMode}
                 onStreamingModeChange={setStreamingMode}
@@ -718,21 +755,27 @@ export function ChatInterface() {
         ) : (
         <>
         {/* Mensajes */}
+        <div className="relative flex-1 min-h-0 flex flex-col">
         <div
           ref={messagesContainerRef}
-          onScroll={handleMessagesScroll}
+          onScroll={(e) => {
+            handleMessagesScroll();
+            const el = e.currentTarget;
+            setShowScrollDownButton(el.scrollHeight - el.scrollTop - el.clientHeight > 120);
+          }}
           className="flex-1 overflow-y-auto"
         >
           {messages.length === 0 ? (
             <div className="flex items-center justify-center h-full">
               <div className="text-center max-w-md mx-auto p-8">
-                <h2 className="text-2xl font-semibold text-foreground mb-2">
-                  Bienvenido a Simple Ollama Chat
+                <h2 className="text-2xl font-semibold text-foreground mb-4">
+                  Primeros pasos
                 </h2>
-                <p className="text-muted-foreground">
-                  Inicia una conversación con tu asistente de IA. Selecciona un modelo
-                  y escribe tu mensaje abajo.
-                </p>
+                <ol className="text-left space-y-2 text-muted-foreground">
+                  <li>1. Revisa la conexión (URL del servidor Ollama y estado).</li>
+                  <li>2. Elige un modelo en el menú de arriba.</li>
+                  <li>3. Escribe tu primer mensaje abajo.</li>
+                </ol>
                 {modelFetchError && (
                   <p className="mt-3 text-sm text-destructive">
                     {modelFetchError}
@@ -762,6 +805,7 @@ export function ChatInterface() {
                     isThinkingActive={isThinkingActive}
                     canRegenerate={isLastAssistant && !isLoading}
                     canEdit={isLastUser && !isLoading}
+                    modelName={selectedModel || undefined}
                     onRegenerate={() => void regenerateLastResponse()}
                     onEdit={(messageId, newContent) => void editMessageAndResend(messageId, newContent)}
                   />
@@ -793,6 +837,21 @@ export function ChatInterface() {
               <div ref={messagesEndRef} />
             </div>
           )}
+        </div>
+        {showScrollDownButton && (
+          <div className="absolute bottom-2 right-4">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={scrollToBottom}
+              className="shadow-card border-border/50"
+            >
+              <ArrowDown className="w-3.5 h-3.5 mr-1" />
+              Bajar al final
+            </Button>
+          </div>
+        )}
         </div>
 
         {/* Entrada */}

@@ -45,7 +45,12 @@ export function ChatInput({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (e.key === "Escape" && isLoading && onStop) {
+      e.preventDefault();
+      onStop();
+      return;
+    }
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey || !e.shiftKey)) {
       e.preventDefault();
       handleSubmit(e);
     }
@@ -77,10 +82,11 @@ export function ChatInput({
               type="button"
               onClick={onStop}
               variant="destructive"
-              size="icon"
-              className="h-[60px] w-[60px] rounded-xl [&_svg]:!size-6 hover:bg-destructive/90 transition-all duration-200"
+              className="h-[60px] px-4 rounded-xl hover:bg-destructive/90 transition-all duration-200"
+              title="Detener (Esc)"
             >
-              <Square className="w-6 h-6" />
+              <Square className="w-4 h-4 mr-2 fill-current" />
+              Detener
             </Button>
           ) : (
             <Button
@@ -94,6 +100,7 @@ export function ChatInput({
                 "disabled:opacity-50 disabled:cursor-not-allowed",
                 "transition-all duration-200"
               )}
+              title="Enviar (Enter o Ctrl+Enter)"
             >
               <Send className="w-6 h-6" />
             </Button>

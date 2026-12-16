@@ -25,6 +25,7 @@ interface ChatMessageProps {
   isThinkingActive?: boolean;
   canRegenerate?: boolean;
   canEdit?: boolean;
+  modelName?: string;
   onRegenerate?: () => void;
   onEdit?: (messageId: string, newContent: string) => void;
 }
@@ -84,6 +85,7 @@ export function ChatMessage({
   isThinkingActive = false,
   canRegenerate = false,
   canEdit = false,
+  modelName,
   onRegenerate,
   onEdit,
 }: ChatMessageProps) {
@@ -286,6 +288,11 @@ export function ChatMessage({
               )}
               {!isUser && message.error && (
                 <span className="text-[11px] opacity-70 italic">Error</span>
+              )}
+              {!isUser && modelName && (
+                <span className="text-[11px] text-muted-foreground/90 truncate" title={`Modelo: ${modelName}`}>
+                  {modelName}
+                </span>
               )}
               {!isUser && (formatDuration(message.metrics?.totalDurationMs) || formatMetricNumber(message.metrics?.evalCount) || formatTokensPerSecond(message.metrics)) && (
                 <span className="text-[11px] text-muted-foreground/90 truncate" title="Métricas de generación">

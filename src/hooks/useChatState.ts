@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useToast } from "@/hooks/use-toast";
 import type { Message, ChatSession, GenerationOptions, MessageMetrics } from "@/lib/chatHistory";
 import { DEFAULT_GENERATION_OPTIONS, DEFAULT_SYSTEM_PROMPT } from "@/lib/defaults";
@@ -157,6 +157,14 @@ export function useChatState({
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
     shouldAutoScrollRef.current = distanceFromBottom < 120;
   };
+
+  const scrollToBottom = useCallback(() => {
+    const el = messagesContainerRef.current;
+    if (el) {
+      el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    }
+    shouldAutoScrollRef.current = true;
+  }, []);
 
   useEffect(() => {
     if (!shouldAutoScrollRef.current) return;
@@ -554,6 +562,7 @@ export function useChatState({
     messagesEndRef,
     messagesContainerRef,
     handleMessagesScroll,
+    scrollToBottom,
     clearChat,
     stopGeneration,
     sendMessage,
