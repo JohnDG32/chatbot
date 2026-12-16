@@ -2,8 +2,9 @@ node_modules
 dist
 .git
 .gitignore
-*.log
-npm-debug.log*
-.DS_Store
+.dockerignore
+*.md
+*.zip
 .vscode
-misc
+.idea
+npm-debug.log
