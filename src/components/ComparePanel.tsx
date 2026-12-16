@@ -4,6 +4,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Send, Square, Copy, Check } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { createHttpRequestError, describeRequestError, getErrorSuggestion } from "@/lib/errors";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
@@ -20,24 +21,7 @@ interface ComparePanelProps {
   onClose: () => void;
 }
 
-type SlotState = { content: string; error?: string; loading: boolean; done: boolean };
-
-async function readErrorMessage(response: Response): Promise<string> {
-  const fallback = `HTTP error! status: ${response.status}`;
-  try {
-    const ct = response.headers.get("content-type") || "";
-    if (ct.includes("application/json")) {
-      const data = await response.json();
-      if (typeof data?.error === "string") return data.error;
-    } else {
-      const t = (await response.text()).trim();
-      if (t) return t.slice(0, 300);
-    }
-  } catch {
-    // ignore parse errors
-  }
-  return fallback;
-}
+type SlotState = { content: string; error?: string; errorSuggestion?: string; loading: boolean; done: boolean };
 
 function extractChunk(data: unknown): string {
   if (!data || typeof data !== "object") return "";
@@ -78,7 +62,7 @@ export function ComparePanel({ ollamaUrl, models, modelA, modelB, onModelAChange
         body: JSON.stringify({ model, messages, stream: true, ...(options && Object.keys(options).length ? { options } : {}) }),
         signal: controller.signal,
       });
-      if (!res.ok) throw new Error(await readErrorMessage(res));
+      if (!res.ok) throw await createHttpRequestError(res);
       const reader = res.body?.getReader();
       if (!reader) throw new Error("No response body");
       let buffer = "";
@@ -124,7 +108,17 @@ export function ComparePanel({ ollamaUrl, models, modelA, modelB, onModelAChange
       setState((s) => ({ ...s, loading: false, done: true }));
     } catch (e: unknown) {
       if (e instanceof DOMException && e.name === "AbortError") setState((s) => ({ ...s, loading: false, done: true, error: s.content ? "Detenido." : undefined }));
-      else setState((s) => ({ ...s, loading: false, done: true, error: e instanceof Error ? e.message : "Error" }));
+      else {
+        const described = describeRequestError(e);
+        const suggestion = getErrorSuggestion(e);
+        setState((s) => ({
+          ...s,
+          loading: false,
+          done: true,
+          error: described,
+          ...(suggestion ? { errorSuggestion: suggestion } : {}),
+        }));
+      }
     } finally {
       if (ref.current === controller) ref.current = null;
     }
@@ -168,7 +162,7 @@ export function ComparePanel({ ollamaUrl, models, modelA, modelB, onModelAChange
         </Button>
       </div>
       <div className="flex-1 overflow-auto p-4 min-h-[260px]">
-        {state.error && <div className="mb-3 text-xs text-destructive bg-destructive/10 border border-destructive/20 rounded px-2 py-1.5">{state.error}</div>}
+        {state.error && <div className="mb-3 text-xs text-destructive bg-destructive/10 border border-destructive/20 rounded px-2 py-1.5">{state.error}{state.errorSuggestion ? <div className="mt-1 text-[11px] text-muted-foreground">{state.errorSuggestion}</div> : null}</div>}
         {state.content ? (
           <div className="prose prose-sm dark:prose-invert max-w-none">
             <ReactMarkdown remarkPlugins={[remarkGfm]}>{state.content}</ReactMarkdown>

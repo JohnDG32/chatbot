@@ -30,6 +30,7 @@ import {
   saveAllSessions,
   saveSession,
 } from "@/lib/chatHistory";
+import { createHttpRequestError, describeRequestError, getErrorSuggestion } from "@/lib/errors";
 
 interface OllamaModel {
   name: string;
@@ -104,6 +105,8 @@ export function ChatInterface() {
   const [models, setModels] = useState<OllamaModel[]>([]);
   const [isLoadingModels, setIsLoadingModels] = useState(false);
   const [modelFetchError, setModelFetchError] = useState<string | null>(null);
+  const [modelFetchErrorSuggestion, setModelFetchErrorSuggestion] = useState<string | null>(null);
+  const [urlError, setUrlError] = useState<string | null>(null);
   const [connectionStatus, setConnectionStatus] = useState<"checking" | "connected" | "disconnected">("checking");
   const [connectionLatencyMs, setConnectionLatencyMs] = useState<number | null>(null);
   const [lastCheckedAt, setLastCheckedAt] = useState<Date | null>(null);
@@ -192,13 +195,15 @@ export function ChatInterface() {
     const normalizedUrl = normalizeOllamaUrl(urlToFetch);
     if (!normalizedUrl) {
       setModelFetchError("La URL del servidor Ollama es obligatoria.");
+      setModelFetchErrorSuggestion(null);
       setModels([]);
       setConnectionStatus("disconnected");
       setConnectionLatencyMs(null);
       return false;
     }
     if (!isValidHttpUrl(normalizedUrl)) {
-      setModelFetchError("Enter a valid http(s) URL (for example, http://localhost:11434).");
+      setModelFetchError("Introduce una URL válida (http/https), por ejemplo: http://localhost:11434.");
+      setModelFetchErrorSuggestion(null);
       setModels([]);
       setConnectionStatus("disconnected");
       setConnectionLatencyMs(null);
@@ -208,13 +213,14 @@ export function ChatInterface() {
     const requestId = ++modelsRequestIdRef.current;
     setIsLoadingModels(true);
     setModelFetchError(null);
+    setModelFetchErrorSuggestion(null);
     setConnectionStatus("checking");
     const startedAt = performance.now();
     try {
       const response = await fetch(`${normalizedUrl}/api/tags`);
       const latency = Math.round(performance.now() - startedAt);
       if (!response.ok) {
-        throw new Error(`No se pudieron obtener los modelos: ${response.statusText}`);
+        throw await createHttpRequestError(response);
       }
       const data = await response.json();
       const fetchedModels = Array.isArray(data.models) ? data.models : [];
@@ -222,6 +228,7 @@ export function ChatInterface() {
 
       setModels(fetchedModels);
       setModelFetchError(null);
+      setModelFetchErrorSuggestion(null);
       setConnectionStatus("connected");
       setConnectionLatencyMs(latency);
       setLastCheckedAt(new Date());
@@ -234,14 +241,16 @@ export function ChatInterface() {
       if (requestId !== modelsRequestIdRef.current) return false;
       console.error("Error al obtener modelos:", error);
       setModels([]);
-      setModelFetchError("No se pudo conectar con Ollama. Asegúrate de que esté en ejecución en la URL indicada.");
+      const described = describeRequestError(error);
+      const suggestion = getErrorSuggestion(error);
+      setModelFetchError(described);
+      setModelFetchErrorSuggestion(suggestion || null);
       setConnectionStatus("disconnected");
       setConnectionLatencyMs(null);
       setLastCheckedAt(new Date());
       toast({
         title: "Error de conexión",
-        description:
-          "No se pudo conectar con Ollama. Asegúrate de que esté en ejecución en la URL indicada.",
+        description: suggestion ? `${described} · ${suggestion}` : described,
         variant: "destructive",
       });
       return false;
@@ -284,7 +293,7 @@ export function ChatInterface() {
 
     // Si el modelo seleccionado no está disponible, mantenerlo (preferencia del usuario) pero avisar en la UI.
     if (models.length > 0 && !modelNames.has(selectedModel)) {
-      setModelFetchError((prev) => prev ?? `Selected model "${selectedModel}" is not available on this server.`);
+      setModelFetchError((prev) => prev ?? `El modelo "${selectedModel}" no está disponible en este servidor.`);
     }
   }, [models, selectedModel, currentSession?.id, currentSession?.model]);
 
@@ -535,6 +544,11 @@ export function ChatInterface() {
         ? "bg-yellow-500 animate-pulse"
         : "bg-red-500";
 
+  const hasSessionOverrides = !!(
+    currentSession?.systemPrompt?.trim() ||
+    (currentSession?.generationOptions && Object.keys(currentSession.generationOptions).length > 0)
+  );
+
   return (
     <div className="flex h-screen bg-gradient-bg">
       <ChatHistoryNav
@@ -555,43 +569,60 @@ export function ChatInterface() {
                 <span className={cn("inline-block w-2.5 h-2.5 rounded-full flex-shrink-0", connectionDotClass)} />
                 <span className="text-xs text-muted-foreground truncate">{connectionLabel}</span>
               </div>
-              {modelFetchError && connectionStatus !== "disconnected" && (
+              <div className="text-[11px] text-muted-foreground truncate max-w-md" title={`URL activa: ${ollamaUrl}`}>
+                URL activa: {ollamaUrl}
+              </div>
+              <div className="text-[11px] text-muted-foreground truncate max-w-md" title={`Configuración efectiva: ${hasSessionOverrides ? "global + local" : "global"}`}>
+                Configuración efectiva: {hasSessionOverrides ? "global + local" : "global"}
+              </div>
+              {modelFetchError && (
                 <p className="text-xs text-destructive max-w-md truncate" title={modelFetchError}>
                   {modelFetchError}
                 </p>
               )}
+              {modelFetchErrorSuggestion && (
+                <p className="text-[11px] text-muted-foreground max-w-md">{modelFetchErrorSuggestion}</p>
+              )}
             </div>
 
             <div className="flex items-center gap-3">
-              <div className="flex items-center gap-2">
-                <Label
-                  htmlFor="ollama-url"
-                  className="text-sm text-muted-foreground"
-                >
-                  URL del servidor Ollama:
-                </Label>
-                <Input
-                  id="ollama-url"
-                  value={ollamaUrl}
-                  onChange={(e) => setOllamaUrl(e.target.value)}
-                  onBlur={() => {
-                    const normalized = normalizeOllamaUrl(ollamaUrl);
-                    if (normalized && normalized !== ollamaUrl) {
-                      setOllamaUrl(normalized);
-                    }
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      void fetchModels(ollamaUrl);
-                    }
-                  }}
-                  className={cn(
-                    "w-48 bg-input/50 border-border/50",
-                    "focus:border-primary/50 focus:ring-1 focus:ring-primary/20"
-                  )}
-                  placeholder="http://localhost:11434"
-                />
+              <div className="flex flex-col gap-1">
+                <div className="flex items-center gap-2">
+                  <Label
+                    htmlFor="ollama-url"
+                    className="text-sm text-muted-foreground"
+                  >
+                    URL del servidor Ollama:
+                  </Label>
+                  <Input
+                    id="ollama-url"
+                    value={ollamaUrl}
+                    onChange={(e) => setOllamaUrl(e.target.value)}
+                    onBlur={() => {
+                      const normalized = normalizeOllamaUrl(ollamaUrl);
+                      if (normalized && normalized !== ollamaUrl) {
+                        setOllamaUrl(normalized);
+                      }
+                      setUrlError(
+                        ollamaUrl.trim() !== "" && !isValidHttpUrl(ollamaUrl)
+                          ? "La URL debe ser válida (http:// o https://)."
+                          : null
+                      );
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        void fetchModels(ollamaUrl);
+                      }
+                    }}
+                    className={cn(
+                      "w-48 bg-input/50 border-border/50",
+                      "focus:border-primary/50 focus:ring-1 focus:ring-primary/20"
+                    )}
+                    placeholder="http://localhost:11434"
+                  />
+                </div>
+                {urlError && <p className="text-[11px] text-destructive">{urlError}</p>}
               </div>
 
               <Button

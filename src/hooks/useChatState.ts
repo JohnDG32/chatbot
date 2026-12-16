@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useToast } from "@/hooks/use-toast";
 import type { Message, ChatSession, GenerationOptions, MessageMetrics } from "@/lib/chatHistory";
 import { DEFAULT_GENERATION_OPTIONS, DEFAULT_SYSTEM_PROMPT } from "@/lib/defaults";
+import { createHttpRequestError, describeRequestError, getErrorSuggestion } from "@/lib/errors";
 import {
   saveSession,
   generateSessionTitle,
@@ -26,35 +27,12 @@ function messagesSignature(messages: Message[]): string {
       content: m.content,
       thinking: m.thinking ?? "",
       error: m.error ?? "",
+      errorSuggestion: m.errorSuggestion ?? "",
       stopped: m.stopped ?? false,
       // timestamp is serialized for stability; enough for change detection
       t: m.timestamp instanceof Date ? m.timestamp.toISOString() : String(m.timestamp),
     }))
   );
-}
-
-async function readErrorMessage(response: Response): Promise<string> {
-  const fallback = `HTTP error! status: ${response.status}${response.statusText ? ` ${response.statusText}` : ""}`;
-  try {
-    const contentType = response.headers.get("content-type") || "";
-    if (contentType.includes("application/json")) {
-      const data = await response.json();
-      if (typeof data?.error === "string" && data.error.trim()) return data.error;
-      if (typeof data?.message === "string" && data.message.trim()) return data.message;
-    } else {
-      const text = (await response.text()).trim();
-      if (text) return text.slice(0, 300);
-    }
-  } catch {
-    // ignore parse errors and use fallback
-  }
-  return fallback;
-}
-
-function getErrorMessage(error: unknown): string {
-  if (error instanceof Error && error.message.trim()) return error.message;
-  if (typeof error === "string" && error.trim()) return error;
-  return "Unexpected error occurred.";
 }
 
 /**
@@ -333,7 +311,7 @@ export function useChatState({
       });
 
       if (!response.ok) {
-        throw new Error(await readErrorMessage(response));
+        throw await createHttpRequestError(response);
       }
 
       if (streamingMode) {
@@ -488,20 +466,26 @@ export function useChatState({
         console.log("La solicitud fue cancelada");
       } else {
         console.error("Error al enviar el mensaje:", error);
-        const message = getErrorMessage(error);
+        const message = describeRequestError(error);
+        const suggestion = getErrorSuggestion(error);
         if (isRequestActive()) {
           if (assistantMessageId) {
             setMessages((prev) =>
               prev.map((msg) =>
                 msg.id === assistantMessageId && msg.role === "assistant"
-                  ? { ...msg, error: message }
+                  ? {
+                      ...msg,
+                      error: message,
+                      ...(suggestion ? { errorSuggestion: suggestion } : {}),
+                    }
                   : msg
               )
             );
           }
+          const description = suggestion ? `${message} · ${suggestion}` : message || "No se pudo enviar el mensaje. Revisa tu conexión con Ollama.";
           toast({
             title: "Error",
-            description: message || "No se pudo enviar el mensaje. Revisa tu conexión con Ollama.",
+            description,
             variant: "destructive",
           });
         }

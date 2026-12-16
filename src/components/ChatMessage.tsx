@@ -18,6 +18,7 @@ interface ChatMessageProps {
     timestamp: Date;
     thinking?: string;
     error?: string;
+    errorSuggestion?: string;
     stopped?: boolean;
     metrics?: MessageMetrics;
   };
@@ -269,6 +270,9 @@ export function ChatMessage({
           {!isUser && message.error && (
             <div className="mt-3 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
               {message.error}
+              {message.errorSuggestion && (
+                <div className="mt-1 text-[11px] text-muted-foreground">{message.errorSuggestion}</div>
+              )}
             </div>
           )}
 

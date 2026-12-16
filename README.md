@@ -15,6 +15,7 @@ Un cliente de chat ligero y enfocado en la privacidad para modelos de Ollama, co
 - Soporte para tema claro y oscuro.
 - Privacidad primero: el historial de chat se guarda localmente en el `localStorage` del navegador.
 - Prompt interno por defecto en español (responde en español y no inventa datos cuando falta contexto), con preset base "Español preciso" y botones de configuración por defecto (precisos).
+- Errores de conexión traducidos a español (502/403/fallos de red) con sugerencias accionables, y validación de la URL del servidor (http/https).
 
 ## Requisitos
 

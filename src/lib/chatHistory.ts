@@ -14,6 +14,7 @@ export interface Message {
   timestamp: Date;
   thinking?: string;
   error?: string;
+  errorSuggestion?: string;
   stopped?: boolean;
   metrics?: MessageMetrics;
 }
@@ -124,6 +125,7 @@ function parseMessage(raw: unknown): Message | null {
     timestamp: toDate(record.timestamp),
     ...(typeof record.thinking === "string" ? { thinking: record.thinking } : {}),
     ...(typeof record.error === "string" ? { error: record.error } : {}),
+    ...(typeof record.errorSuggestion === "string" ? { errorSuggestion: record.errorSuggestion } : {}),
     ...(typeof record.stopped === "boolean" ? { stopped: record.stopped } : {}),
     ...(metrics ? { metrics } : {}),
   };
