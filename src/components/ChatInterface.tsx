@@ -40,14 +40,9 @@ interface OllamaModel {
 }
 
 function getDefaultOllamaUrl(): string {
-  if (typeof window !== "undefined") {
-    const origin = window.location?.origin;
-    if (origin && origin !== "null") {
-      // In dev/prod served by Vite/Nginx, same origin lets the /api proxy work for other LAN devices.
-      return origin.replace(/\/+$/, "");
-    }
-  }
-  return "http://localhost:11434";
+  // En MiniOS/Ubuntu con Docker, el host donde corre Ollama se alcanza por la gateway del puente docker0.
+  // No usamos window.location.origin porque en el puerto 5173 (Vite dev) apuntaría a Vite, no a Ollama.
+  return "http://172.17.0.1:11434";
 }
 
 const DEFAULT_OLLAMA_URL = getDefaultOllamaUrl();
