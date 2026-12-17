@@ -40,9 +40,9 @@ interface OllamaModel {
 }
 
 function getDefaultOllamaUrl(): string {
-  // En MiniOS/Ubuntu con Docker, el host donde corre Ollama se alcanza por la gateway del puente docker0.
-  // No usamos window.location.origin porque en el puerto 5173 (Vite dev) apuntaría a Vite, no a Ollama.
-  return "http://172.17.0.1:11434";
+  // En MiniOS/Ubuntu con Docker, apunta directo a Ollama en la IP de la VM en la red LAN.
+  // Esto evita problemas de proxy entre contenedores y el host en redes puente.
+  return "http://172.25.4.228:11434";
 }
 
 const DEFAULT_OLLAMA_URL = getDefaultOllamaUrl();
